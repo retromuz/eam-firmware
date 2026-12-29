@@ -17,6 +17,9 @@
 void appHealthBegin();
 // loop(): confirms the firmware once it has run normally for APP_CONFIRM_AFTER_MS.
 void appHealthUpdate(uint32_t nowMs);
+// Confirms a firmware on trial at once (nothing if it isn't on trial), before a restart the
+// firmware asks for itself - display setup's - which would otherwise roll it back.
+void appHealthConfirmNow(const char *why);
 // Logs free internal RAM (the scarce kind: the H.264 decoder, DMA and task stacks need it)
 // with `when`, and warns when it's below INTERNAL_RAM_WARN_BYTES.
 void logInternalRam(const char *when);

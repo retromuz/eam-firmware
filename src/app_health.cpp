@@ -29,15 +29,25 @@ void appHealthBegin() {
   }
 }
 
-void appHealthUpdate(uint32_t nowMs) {
-  if (!onTrial || nowMs < APP_CONFIRM_AFTER_MS) return;
+namespace {
+void confirm(const char *why) {
   onTrial = false;
   esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
   if (err == ESP_OK) {
-    Serial.println("Boot: new firmware running normally - confirmed.");
+    Serial.printf("Boot: new firmware %s - confirmed.\n", why);
   } else {
     Serial.printf("Boot: couldn't confirm the new firmware (%s).\n", esp_err_to_name(err));
   }
+}
+}  // namespace
+
+void appHealthUpdate(uint32_t nowMs) {
+  if (!onTrial || nowMs < APP_CONFIRM_AFTER_MS) return;
+  confirm("running normally");
+}
+
+void appHealthConfirmNow(const char *why) {
+  if (onTrial) confirm(why);
 }
 
 void logInternalRam(const char *when) {

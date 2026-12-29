@@ -5,6 +5,7 @@
 
 #include "board_config.h"
 #include "board_detect.h"
+#include "app_health.h"
 
 uint16_t g_eamPanel = EAM_PANEL_DEFAULT;
 bool g_lcdFlip180 = LCD_FLIP_180_DEFAULT;
@@ -114,6 +115,9 @@ void finish() {
   }
   Serial.printf("Display setup: board %s, %s, rotation %u saved - restarting.\n",
                 boardRevisionName(newRev), panelName(newPanel), newFlip180 ? 180 : 0);
+  // An update waits here for setup before it has run long enough to be confirmed: without
+  // this, the restart below would put the previous firmware back (app_health.h).
+  appHealthConfirmNow("set up");
   Serial.flush();
   delay(300);
   ESP.restart();
