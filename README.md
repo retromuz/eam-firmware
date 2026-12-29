@@ -631,6 +631,33 @@ sets `FF_FS_EXFAT` to 1 in the installed package's `ffconf.h` before each build 
 log shows `exFAT: FF_FS_EXFAT = 1 in ...` when it changes the file). Nothing else about the
 build changes.
 
+## Your own build on a unit
+
+`make upload` installs your build over the programming USB-C port (DATA): with the
+firmware running, it restarts the unit into download mode by itself. If the unit doesn't
+start, hold the BOOT button on the board while powering it on, then run `make upload`
+again.
+
+Any build except `make release` is a **custom build**: Settings > About shows the version
+with `custom`, and over Bluetooth it reports `fwup=0 build=custom` and refuses phone
+updates, so the E46 Nav app shows "custom firmware" and doesn't replace it with CNEST's
+release. (`scripts/git_version.py` sets `EAM_OFFICIAL_BUILD`; `make release` builds with
+`EAM_OFFICIAL_BUILD=1`.) SD-card updates still install CNEST releases newer than the
+running version.
+
+To go back to CNEST's firmware, download the latest `.eamfw` from
+[cnest.io/firmware](https://cnest.io/firmware/) and run
+
+```sh
+make restore FILE=~/Downloads/eam-firmware-X.Y.Z.eamfw
+```
+
+`scripts/restore.py` checks CNEST's signature (`keys/firmware-signing-public.pem`) and the
+image hash, puts the unit in download mode, and writes the image for its chip revision to
+app0 (0x10000) with otadata blanked, in one esptool session. The bootloader, partition
+table and saved settings (NVS) are left alone. If the unit doesn't answer, use BOOT as
+above.
+
 ## Firmware updates from the SD card
 
 Buyers update the unit themselves: copy the update file into a `firmware` folder on the

@@ -33,6 +33,9 @@
 #                   #   960x400-fit baseline JPEGs to <folder>_960x400 - copy them to /photos
 #   make devices    # list connected serial ports, to find PORT manually
 #   make screens    # redraw the README's sample screens (docs/images/screens/) on this computer
+#   make restore FILE=eam-firmware-X.Y.Z.eamfw  # put CNEST's firmware back over USB-C, e.g.
+#                   #   after running your own build (download the file from
+#                   #   cnest.io/firmware; its signature is checked first)
 #   make help       # list these targets
 
 # PlatformIO environments: e46-ashtray-p4 for ESP32-P4 chips before revision v3.00,
@@ -107,7 +110,7 @@ define C6_DOWNLOAD_HINT
 	@echo ""
 endef
 
-.PHONY: all keygen release publish build upload flash monitor video videos photos c6-monitor c6-info c6-backup c6-flash c6-images clean erase size devices screens help
+.PHONY: all keygen release publish build upload flash monitor video videos photos c6-monitor c6-info c6-backup c6-flash c6-images clean erase size devices screens restore help
 
 # Plain `make` lists the targets; `make build` (or `make all`) compiles.
 .DEFAULT_GOAL := help
@@ -299,7 +302,7 @@ keygen:
 release:
 	@test -f "$(EAM_SIGNING_KEY)" || { echo "No signing key at $(EAM_SIGNING_KEY) - run make keygen first" >&2; exit 1; }
 	@grep -q "BEGIN PUBLIC KEY" src/fw_signing_key.h || { echo "src/fw_signing_key.h has no public key - run make keygen" >&2; exit 1; }
-	$(PIO) run $(foreach e,$(RELEASE_ENVS),-e $(e))
+	EAM_OFFICIAL_BUILD=1 $(PIO) run $(foreach e,$(RELEASE_ENVS),-e $(e))
 	$(PIO_PYTHON) scripts/make_release.py pack --key "$(EAM_SIGNING_KEY)" --out $(RELEASE_DIR) \
 		--pubkey keys/firmware-signing-public.pem $(if $(ALLOW_DEV),--allow-dev) $(RELEASE_ENVS)
 
@@ -314,6 +317,13 @@ devices:
 
 screens:
 	tools/screens/render.sh
+
+# Back to CNEST's firmware (scripts/restore.py): checks the release file's signature,
+# then writes this board's image into app0 over USB-C. Keeps the saved settings.
+FILE ?=
+restore:
+	@test -n "$(FILE)" || { echo "Pass FILE=eam-firmware-X.Y.Z.eamfw (from https://cnest.io/firmware/)" >&2; exit 1; }
+	$(PIO_PYTHON) scripts/restore.py "$(FILE)" "$(ESPTOOL)" "$(PORT)" "$(ENV)"
 
 help:
 	@echo "Targets:"
@@ -338,6 +348,7 @@ help:
 	@echo "  devices  - list connected serial ports"
 	@echo "  screens  - redraw the README's sample screens"
 	@echo "  keygen   - once: make the firmware signing key (~/.eam/) and build its public half in"
+	@echo "  restore  - put CNEST's firmware back over USB-C: make restore FILE=eam-firmware-X.Y.Z.eamfw"
 	@echo "  release  - build every variant into one signed SD-card update file (build/release/)"
 	@echo "  publish  - put that release on cnest.io/firmware/ (../cnest, or CNEST_DIR=...)"
 	@echo ""

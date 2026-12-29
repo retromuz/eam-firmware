@@ -947,7 +947,9 @@ void drawSettingsOverlayOn(Arduino_GFX *g) {
         break;
       case SETTINGS_ABOUT_VERSION:
         static char fw[48];
-        snprintf(fw, sizeof(fw), "%s (%s)", EAM_VERSION_STR, EAM_GIT_HASH);
+        // "custom" on a build of your own (not `make release`): the phone app leaves it alone.
+        snprintf(fw, sizeof(fw), "%s%s (%s)", EAM_VERSION_STR,
+                 FirmwareUpdate::officialBuild() ? "" : " custom", EAM_GIT_HASH);
         rows[i] = {"Firmware", fw};
         break;
       case SETTINGS_ABOUT_WEBSITE:

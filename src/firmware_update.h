@@ -52,6 +52,9 @@ class FirmwareUpdate {
   static const char *runningVersion();
   static uint32_t runningNumber();
   static const char *variant();
+  // CNEST's release (`make release`), not a build of someone's own: only releases take
+  // updates from the phone app (the app leaves custom builds alone).
+  static bool officialBuild();
 
   // Checks a release's signed header in memory: the file's first `len` bytes, up to the end
   // of the signature. Fills this unit's image's place in the file, size and SHA-256.

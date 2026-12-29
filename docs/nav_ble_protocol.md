@@ -43,6 +43,11 @@ not its own. Then space-separated fields; the app ignores ones it doesn't know:
   version of the transfer: `2` pieces end with a CRC-32 (2.0.10 on); `1` pieces without
   it (2.0.6 - 2.0.9, which could fail the final image check). Firmware older than 2.0.6
   has none of these fields: it is updated from the microSD card.
+- `build` - `custom` on firmware that isn't one of CNEST's releases (built with `make
+  upload` rather than `make release`). It reports `fwup=0` and refuses FW_CTRL begin
+  ("custom firmware"), and the app doesn't offer it updates: someone running their own
+  build goes back to CNEST's firmware with `make restore` or the microSD card. Releases
+  leave the field out.
 - `panel` - the display panel set in the dashboard's flash: `340` (3.4") or `399` (3.99").
 - `clock` - the dashboard takes the phone's date and time over CLOCK (below), in this
   version (`1`). Firmware without it has no CLOCK characteristic.

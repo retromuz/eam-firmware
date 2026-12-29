@@ -402,6 +402,10 @@ void handleFwControl(const uint8_t *data, size_t len) {
                   static_cast<unsigned>(len));
     return;
   }
+  if (!FirmwareUpdate::officialBuild()) {
+    fwFail("custom firmware");
+    return;
+  }
   uint32_t headerLen = readU16(data + 1);
   uint32_t imageSize = static_cast<uint32_t>(data[3]) | static_cast<uint32_t>(data[4]) << 8 |
                        static_cast<uint32_t>(data[5]) << 16 | static_cast<uint32_t>(data[6]) << 24;
@@ -667,11 +671,14 @@ void bleTask(void *) {
   diagChr = service->createCharacteristic(
       DIAG_UUID, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY | SECURE_WRITE);
   diagChr->setCallbacks(new DiagCallbacks());
-  char info[160];
-  snprintf(info, sizeof(info), "EAM-NAV %u icon=%dx%dx4 bond fw=%s fwnum=%lu var=%s fwup=2 panel=%u clock=1 diag=2",
+  // A custom build (not `make release`) says so and offers no phone updates (fwup=0), so
+  // the app - this one or an older one - doesn't replace it with CNEST's release.
+  bool official = FirmwareUpdate::officialBuild();
+  char info[176];
+  snprintf(info, sizeof(info), "EAM-NAV %u icon=%dx%dx4 bond fw=%s fwnum=%lu var=%s fwup=%d panel=%u clock=1 diag=2%s",
            PROTOCOL_VERSION, NAV_ICON_W, NAV_ICON_H, FirmwareUpdate::runningVersion(),
            static_cast<unsigned long>(FirmwareUpdate::runningNumber()), FirmwareUpdate::variant(),
-           static_cast<unsigned>(EAM_PANEL));
+           official ? 2 : 0, static_cast<unsigned>(EAM_PANEL), official ? "" : " build=custom");
   infoChr->setValue(info);
   service->start();
 

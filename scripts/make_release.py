@@ -3,6 +3,7 @@
 
   make_release.py pack   --key KEY.pem --out DIR ENV[=BIN] ...  build the .eamfw file
   make_release.py verify --pubkey PUB.pem FILE                    check one (signature, hashes)
+  make_release.py extract --pubkey PUB.pem FILE ENV OUT.bin       check it, then write ENV's image
   make_release.py keygen --key KEY.pem --pubkey PUB.pem --header HDR.h
 
 `make release` / `make keygen` run these. Only needs Python 3 and the openssl command
@@ -149,6 +150,21 @@ def verify(args):
         sys.exit(1)
 
 
+def extract(args):
+    """Checks the file like verify, then writes the image for one environment (make restore)."""
+    verify(args)
+    blob = Path(args.file).read_bytes()
+    _, _, _, _, _, count = HEAD.unpack_from(blob)
+    for i in range(count):
+        name, off, size, _ = ENTRY.unpack_from(blob, HEAD.size + i * ENTRY.size)
+        if cstr(name) == args.env:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_bytes(blob[off:off + size])
+            print(f"{args.env}: {size} bytes -> {args.out}")
+            return
+    sys.exit(f"no image for {args.env} in {args.file}")
+
+
 def keygen(args):
     key, pub, hdr = Path(args.key).expanduser(), Path(args.pubkey), Path(args.header)
     if key.exists():
@@ -185,12 +201,17 @@ def main():
     b = sub.add_parser("verify")
     b.add_argument("--pubkey", required=True)
     b.add_argument("file")
+    e = sub.add_parser("extract")
+    e.add_argument("--pubkey", required=True)
+    e.add_argument("file")
+    e.add_argument("env")
+    e.add_argument("out")
     c = sub.add_parser("keygen")
     c.add_argument("--key", required=True)
     c.add_argument("--pubkey", required=True)
     c.add_argument("--header", required=True)
     args = p.parse_args()
-    {"pack": pack, "verify": verify, "keygen": keygen}[args.cmd](args)
+    {"pack": pack, "verify": verify, "extract": extract, "keygen": keygen}[args.cmd](args)
 
 
 if __name__ == "__main__":

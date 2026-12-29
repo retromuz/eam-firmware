@@ -22,6 +22,9 @@
 #ifndef EAM_VERSION_NUM
 #define EAM_VERSION_NUM 0UL
 #endif
+#ifndef EAM_OFFICIAL_BUILD
+#define EAM_OFFICIAL_BUILD 0
+#endif
 #ifndef EAM_PIOENV
 #define EAM_PIOENV "unknown"
 #endif
@@ -82,6 +85,7 @@ struct SharedCard {
 const char *FirmwareUpdate::runningVersion() { return EAM_VERSION_STR; }
 uint32_t FirmwareUpdate::runningNumber() { return EAM_VERSION_NUM; }
 const char *FirmwareUpdate::variant() { return EAM_PIOENV; }
+bool FirmwareUpdate::officialBuild() { return EAM_OFFICIAL_BUILD != 0; }
 
 // Checks a release's signed header held in memory: the file's first `len` bytes, exactly up
 // to the end of the signature. Format, signature, then the entry for this unit's environment.
