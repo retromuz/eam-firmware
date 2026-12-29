@@ -1,0 +1,4 @@
+#pragma once
+#include <stdint.h>
+typedef struct { uint32_t flags; uint32_t identifier; uint8_t data_length_code; uint8_t data[8]; } twai_message_t;
+typedef void *twai_handle_t;

@@ -1,0 +1,23 @@
+# Build output
+.pio/
+.vscode/
+build/
+tools/screens/build/
+src/git_version.h
+__pycache__/
+*.pyc
+.DS_Store
+
+# Signing: only the public key is committed. The private key lives in ~/.eam/ and
+# never goes in git.
+*.pem
+!keys/firmware-signing-public.pem
+*.key
+*.p12
+.eam/
+
+# BMW's INPA/EDIABAS files
+*.prg
+*.PRG
+*.grp
+*.GRP
