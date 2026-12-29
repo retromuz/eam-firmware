@@ -48,8 +48,8 @@ bool SdLogger::mount(bool quiet) {
     if (!quiet) Serial.println("SD: card answers but could not be mounted (not FAT32 or exFAT?).");
     return false;
   }
-  Serial.printf("SD: card present, %s, %llu MB, 4-bit SDMMC at %.1f MHz.\n", SDCARD.typeName(),
-                SDCARD.cardSize() / (1024 * 1024), SDCARD.busKhz() / 1000.0f);
+  Serial.printf("SD: card present, %s, %llu MB, %s at %.1f MHz.\n", SDCARD.typeName(),
+                SDCARD.cardSize() / (1024 * 1024), SDCARD.busName(), SDCARD.busKhz() / 1000.0f);
   if (_busKhz < SD_BUS_KHZ) {
     Serial.printf("SD: slowed down - running at %lu MHz instead of %lu MHz%s.\n",
                   static_cast<unsigned long>(_busKhz / 1000),

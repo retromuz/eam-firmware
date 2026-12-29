@@ -1,4 +1,5 @@
-// The SD card on the ESP32-P4's SDMMC host, slot 0, 4-bit (board V2.5).
+// The SD card on the ESP32-P4's SDMMC host, slot 0, 4-bit (board V2.5 on) - or, on V2.2-V2.4
+// boards (BOARD_LEGACY), in SPI mode on SPI2 (SD_SPI_* pins in board_config.h).
 //
 // Slot 0 has fixed pins (IO_MUX only): CLK GPIO43, CMD GPIO44, DAT0..DAT3 GPIO39..42.
 // Slot 1 belongs to the ESP32-C6 (ESP-Hosted Wi-Fi over SDIO, GPIO14-19); the two slots
@@ -34,6 +35,7 @@ class SdmmcCard : public fs::FS {
   uint32_t sectorSize() const;   // normally 512
   uint32_t busKhz() const;       // the clock actually running on the bus (0 = unmounted)
   const char *typeName() const;  // "SDHC/SDXC", "SDSC", "MMC" or "none"
+  const char *busName() const;   // "4-bit SDMMC" or "SPI mode"
   uint8_t drive() const { return _drive; }  // FatFs drive number (disk_read/disk_write)
   sdmmc_card_t *card() const { return _card; }  // driver handle (nullptr = unmounted)
 

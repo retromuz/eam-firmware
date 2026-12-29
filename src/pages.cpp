@@ -151,6 +151,14 @@ void drawTempReading(Arduino_GFX *gfx, int16_t x, int16_t y, const uint8_t *icon
   printAt(gfx, x + iconW * 2 + 12, y, 4, COLOR_AMBER, text);
 }
 
+// "NOT AVAILABLE" placeholder filling one pane: a reading this DME doesn't give.
+void drawNotAvailable(Arduino_GFX *gfx, int16_t x, int16_t y, int16_t w, int16_t h,
+                      const char *what) {
+  const char *line1 = "NOT AVAILABLE";
+  printAt(gfx, x + w / 2 - textWidth(line1, 4) / 2, y + h / 2 - 30, 4, COLOR_MUTED, line1);
+  printAt(gfx, x + w / 2 - textWidth(what, 2) / 2, y + h / 2 + 16, 2, COLOR_MUTED, what);
+}
+
 // "NO SIGNAL" placeholder filling one pane, instead of stale data that could be mistaken
 // for a real reading.
 void drawNoSignal(Arduino_GFX *gfx, int16_t x, int16_t y, int16_t w, int16_t h,
@@ -320,8 +328,10 @@ void renderPage0(Arduino_GFX *gfx, const float signals[SIG_COUNT], const BusStat
   constexpr int16_t GAUGE_CY = CONTENT_Y + 108;
   // Warm-up limit from oil temperature (see RPM_REDLINE_FOLLOWS_OIL_TEMP in
   // board_config.h), stepped one LED segment at a time.
-  float warmLimit = RPM_REDLINE;
-  if (RPM_REDLINE_FOLLOWS_OIL_TEMP) {
+  bool ms43 = bus.dme && bus.dmeMs43;
+  float redline = ms43 ? RPM_REDLINE_MS43 : RPM_REDLINE;
+  float warmLimit = redline;
+  if (RPM_REDLINE_FOLLOWS_OIL_TEMP && !ms43) {
     float oil = bus.dme ? signals[SIG_OIL_TEMP] : bus.canOilC;
     float t = isfinite(oil) ? (oil - REDLINE_OIL_COLD_C) / (REDLINE_OIL_WARM_C - REDLINE_OIL_COLD_C)
                             : 0.0f;
@@ -330,10 +340,10 @@ void renderPage0(Arduino_GFX *gfx, const float signals[SIG_COUNT], const BusStat
                  RPM_LED_SEGMENT;
     warmLimit = RPM_REDLINE_COLD + rise;
   }
-  drawArcGauge(gfx, 122, GAUGE_CY, GAUGE_R, resolvedRpm, 0, RPM_GAUGE_MAX, RPM_REDLINE,
+  drawArcGauge(gfx, 122, GAUGE_CY, GAUGE_R, resolvedRpm, 0, RPM_GAUGE_MAX, redline,
                rpmFromIbus ? "RPM*" : "RPM", "", rpmFromIbus ? COLOR_ACCENT : COLOR_AMBER);
   drawRpmWarningLeds(gfx, 122, GAUGE_CY, GAUGE_R + 3, GAUGE_R + 11, 0, RPM_GAUGE_MAX,
-                     RPM_LED_START, RPM_LED_SEGMENT, warmLimit, RPM_REDLINE);
+                     RPM_LED_START, RPM_LED_SEGMENT, warmLimit, redline);
   drawArcGauge(gfx, 358, GAUGE_CY, GAUGE_R, signals[SIG_MANIFOLD_ABS_PRESSURE], 0, 2500, NAN,
                "MAP mbar", "", COLOR_AMBER);
 
@@ -377,7 +387,13 @@ void renderPage0(Arduino_GFX *gfx, const float signals[SIG_COUNT], const BusStat
   drawTempReading(gfx, TEMP_COL1, TEMP_ROW1, ICON_AMBIENT_BITMAP, ICON_AMBIENT_WIDTH,
                   ICON_AMBIENT_HEIGHT, bufAmb);
 
-  // Right pane: knock.
+  // Right pane: knock. The MS43 keeps it in RAM at an address that changes with its
+  // software, so it isn't read there (dme_signals.cpp).
+  if (bus.dme && bus.dmeMs43) {
+    drawNotAvailable(gfx, PANE_W, CONTENT_Y, PANE_W, CONTENT_H, "(knock: not read from the MS43)");
+    endPage(gfx, bus, pd, true);
+    return;
+  }
   char buf[48];
   snprintf(buf, sizeof(buf), "Knock adaptation avg: %+.2f deg", static_cast<double>(knockAdaptAvgDeg));
   printAt(gfx, GRAPH_X, LEGEND_Y, 2, COLOR_TEXT, buf);
@@ -432,8 +448,16 @@ void renderPage1(Arduino_GFX *gfx, const float signals[SIG_COUNT], const BusStat
   // Right pane: VANOS, with a colour-keyed legend.
   static const char *const LEGEND[4] = {"IN act", "IN tgt", "EX act", "EX tgt"};
   int16_t lx = GRAPH_X;
-  for (uint8_t i = 0; i < 4; i++) lx = printAt(gfx, lx, LEGEND_Y, 2, vanosColors()[i], LEGEND[i]) + 30;
-  vanosGraph.draw(gfx, GRAPH_X, GRAPH_Y, GRAPH_W, GRAPH_H, "VANOS actual vs target [deg]",
+  bool ms43 = bus.dme && bus.dmeMs43;  // actual positions only (no targets)
+  for (uint8_t i = 0; i < 4; i++) {
+    if (ms43 && (i == 1 || i == 3)) continue;
+    lx = printAt(gfx, lx, LEGEND_Y, 2, vanosColors()[i], LEGEND[i]) + 30;
+  }
+  // The MS43 gives cam positions in crank degrees (exhaust drawn without its minus sign)
+  // and no targets (dme_signals.cpp): its graph has its own scale (main.cpp).
+  vanosGraph.draw(gfx, GRAPH_X, GRAPH_Y, GRAPH_W, GRAPH_H,
+                  bus.dme && bus.dmeMs43 ? "VANOS cam position [deg crank]"
+                                         : "VANOS actual vs target [deg]",
                   vanosColors());
 
   endPage(gfx, bus, pd, true);

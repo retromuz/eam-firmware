@@ -48,20 +48,27 @@ constexpr int IO_LDO_CHANNEL = 4;
 constexpr int IO_LDO_VOLTAGE_MV = 3300;
 
 // ---------------------------------------------------------------------------
-// Board layout. Two layouts carry "V2.8" on the silkscreen:
-//   early V2.8 (to 3 Dec 2026): display VSYNC on GPIO2, FUSB302B INT on GPIO9, SD card
-//     detect on GPIO29 (10k pull-up R25, 100 nF C82);
-//   touch-pad layout (8 Dec 2026 on - later V2.8 boards and V2.9): touch electrode on
+// Board layout:
+//   early layout (V2.5-V2.7, and V2.8 to 3 Dec 2026): display VSYNC on GPIO2, FUSB302B INT
+//     on GPIO9, SD card detect on GPIO29 (10k pull-up R25, 100 nF C82 on V2.8);
+//   touch-pad layout (8 Dec 2026 on - later V2.8 boards, V2.9 and V3.x): touch electrode on
 //     GPIO2, display VSYNC on GPIO9, FUSB302B INT on GPIO29 (see "Touch pad" below).
 // Firmware built for the wrong one shows backlight only (no VSYNC reaches the panel).
-// The firmware tells them apart at power-up (board_detect.cpp) and sets BOARD_TOUCH_PAD;
-// build with -DBOARD_TOUCH_PAD_FORCE=0 or =1 to skip detection.
+// The board revision set in display setup decides (board_detect.h); without one, or on
+// V2.8, the firmware tells them apart at power-up (board_detect.cpp). Either way it sets
+// BOARD_TOUCH_PAD; build with -DBOARD_TOUCH_PAD_FORCE=0 or =1 to skip both.
 // ---------------------------------------------------------------------------
 #ifndef BOARD_TOUCH_PAD_FORCE
-#define BOARD_TOUCH_PAD_FORCE -1  // -1 = detect, 0 = early V2.8, 1 = touch-pad layout
+#define BOARD_TOUCH_PAD_FORCE -1  // -1 = revision/detect, 0 = early layout, 1 = touch-pad layout
 #endif
 extern bool g_boardTouchPad;  // set by detectBoard() before anything uses the pins below
 #define BOARD_TOUCH_PAD (g_boardTouchPad)
+// Boards V2.2-V2.4 (before the SD card moved to 4-bit SDMMC at V2.5): the SD card in SPI
+// mode on GPIO27/28/30/24, and K-Line, PD SCL / INT and display G4/G5 on GPIO39-44
+// (see each below). Only set by the board revision in display setup (board_detect.h) -
+// these boards can't be told apart by probing.
+extern bool g_boardLegacy;
+#define BOARD_LEGACY (g_boardLegacy)
 
 // ---------------------------------------------------------------------------
 // Display: 3.99" IPS, 400 (H) x 960 (V) native, Sitronix ST7701S driver IC, on FPC1.
@@ -96,11 +103,12 @@ constexpr int LCD_HSYNC_PIN = 1;
 // the 36h entry of st7701_init.h (0x00 -> 0x08) rather than re-ordering pins.
 //
 // LCD_DATA_PINS is in esp_lcd order: B0..B4, G0..G5, R0..R4.
-constexpr int LCD_DATA_PINS[16] = {
-    48, 47, 46, 45, 8,     // B0..B4 -> DB1..DB5   (FPC1 pins 17..21)
-    7,  6,  5,  4,  24, 25, // G0..G5 -> DB6..DB11  (FPC1 pins 22..27)
-    13, 12, 11, 10, 53,    // R0..R4 -> DB13..DB17 (FPC1 pins 29..33)
-};
+//   48, 47, 46, 45, 8,     // B0..B4 -> DB1..DB5   (FPC1 pins 17..21)
+//   7,  6,  5,  4,  24, 25, // G0..G5 -> DB6..DB11  (FPC1 pins 22..27; G4/G5 on 44/43 on V2.2-V2.4)
+//   13, 12, 11, 10, 53,    // R0..R4 -> DB13..DB17 (FPC1 pins 29..33)
+// (g_lcdDataPins in board_detect.cpp; detectBoard() moves G4/G5 on V2.2-V2.4 boards.)
+extern int g_lcdDataPins[16];
+#define LCD_DATA_PINS g_lcdDataPins
 
 // Which display panel is fitted - one firmware drives both, chosen at start-up from the
 // internal flash (display_config.cpp):
@@ -111,8 +119,10 @@ constexpr int LCD_DATA_PINS[16] = {
 // questions on the USB serial console (make monitor): the panel, 399 or 340, then the
 // rotation, 0 or 180 (Enter alone keeps either as it is); the board saves them and
 // restarts. With
-// nothing in flash (a new board, or one coming from older firmware), the firmware saves
-// EAM_PANEL_DEFAULT (340, the 3.4") at boot and uses it. The two builds
+// no panel in flash (a new board, or one coming from older firmware), nothing is guessed:
+// the display stays off and the board asks over serial until one is set
+// (waitForDisplaySetup, display_config.h). EAM_PANEL_DEFAULT is only the placeholder
+// value until then; the display is never started with it. The two builds
 // (e46-ashtray-p4 / -r3) differ only by ESP32-P4 chip revision.
 constexpr uint16_t EAM_PANEL_DEFAULT = 340;
 extern uint16_t g_eamPanel;  // 399 or 340, set by loadDisplayConfig() before the display starts
@@ -397,8 +407,8 @@ constexpr bool DISPLAY_SOLID_GREEN_HOLD = false;
 // was on GPIO39/40 before).
 // ---------------------------------------------------------------------------
 constexpr int KLINE_UART_NUM = 1;
-constexpr int KLINE_TX_PIN = 27;
-constexpr int KLINE_RX_PIN = 28;
+#define KLINE_TX_PIN (BOARD_LEGACY ? 40 : 27)
+#define KLINE_RX_PIN (BOARD_LEGACY ? 39 : 28)
 constexpr uint32_t KLINE_BAUD = 9600;
 constexpr uint32_t KLINE_SERIAL_CONFIG = SERIAL_8E1;
 // How long a DS2 request waits for each part of the DME's reply. A reply - even the 98-byte
@@ -608,6 +618,11 @@ constexpr uint32_t WIDEBAND_STALE_AFTER_MS = 2000;
 // 0 of a mounted one - two failed reads in a row = taken out (logging stops, unmounted).
 // Not while the card is shared over USB.
 constexpr uint32_t SD_PROBE_INTERVAL_MS = 8000;
+// V2.2-V2.4 boards (BOARD_LEGACY): the card in SPI mode on these pins (sd_card.cpp).
+constexpr int SD_SPI_SCK_PIN = 27;
+constexpr int SD_SPI_MOSI_PIN = 28;  // card CMD
+constexpr int SD_SPI_MISO_PIN = 30;  // card DAT0
+constexpr int SD_SPI_CS_PIN = 24;    // card DAT3 (a USB-Serial-JTAG pad: released first)
 // With no card mounted, switching to the VIDEO or PHOTOS page, starting SD logging or a
 // computer connecting over USB also tries straight away (SdLogger::tryMount()) rather
 // than waiting for the probe - at most this often, as each try blocks for a moment.
@@ -803,11 +818,11 @@ constexpr bool MEDIA_OVERLAYS_DEFAULT = true;
 // over I2C instead.
 // ---------------------------------------------------------------------------
 constexpr int PD_I2C_SDA_PIN = 31;
-constexpr int PD_I2C_SCL_PIN = 30;
+#define PD_I2C_SCL_PIN (BOARD_LEGACY ? 41 : 30)
 constexpr uint32_t PD_I2C_HZ = 100000;  // the PD traffic needs far less than 400 kHz; slower is more robust
 // FUSB302B INT_N, active-low (open drain): GPIO9 on early V2.8 boards, GPIO29 on touch-pad boards
 // (no pull-up on the board there; pd_source.cpp enables the internal one)
-#define PD_FUSB_INT_PIN (BOARD_TOUCH_PAD ? 29 : 9)
+#define PD_FUSB_INT_PIN (BOARD_LEGACY ? 42 : BOARD_TOUCH_PAD ? 29 : 9)
 constexpr uint8_t PD_FUSB302_I2C_ADDR = 0x22;
 constexpr uint8_t PD_TPS55289_I2C_ADDR = 0x74;
 
@@ -954,6 +969,9 @@ constexpr bool VIDEO_DEBUG_LOG = false;
 // redline.
 constexpr float RPM_GAUGE_MAX = 9000.0f;
 constexpr float RPM_REDLINE = 8000.0f;
+// The M54 (MS43 DME): red from 6500 rpm, its limiter; no oil-temperature warm-up segments
+// (the M54's cluster has no variable redline either).
+constexpr float RPM_REDLINE_MS43 = 6500.0f;
 // Warm-up lights, as on the E46 M3 tachometer: a ring of LED segments, RPM_LED_SEGMENT
 // wide, from RPM_LED_START to the end of the scale, just outside the RPM gauge. The
 // segments from RPM_REDLINE up are always red. Below that, the segments from the current

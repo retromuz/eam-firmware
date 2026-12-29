@@ -1,11 +1,14 @@
 #include "display_config.h"
 
 #include <Preferences.h>
+#include <strings.h>
 
 #include "board_config.h"
+#include "board_detect.h"
 
 uint16_t g_eamPanel = EAM_PANEL_DEFAULT;
 bool g_lcdFlip180 = LCD_FLIP_180_DEFAULT;
+bool g_panelKnown = false;  // a panel is stored in flash (loadDisplayConfig)
 
 namespace {
 constexpr const char *PREFS_NAMESPACE = "board";
@@ -18,21 +21,49 @@ const char *panelName(uint16_t panel) {
 
 bool active = false;
 uint32_t activeSinceMs = 0;
-uint8_t question = 0;     // 0 = panel, 1 = rotation
-uint16_t newPanel = 0;    // the answers so far
+uint8_t question = 0;     // 0 = board revision, 1 = panel, 2 = rotation
+uint8_t newRev = 0;       // the answers so far (revision x 10, 0 = detect)
+uint16_t newPanel = 0;
 bool newFlip180 = false;
 char line[8];
 uint8_t lineLen = 0;
 bool lineTooLong = false;
 
+void askRevision() {
+  Serial.printf("1/3 Board revision, as printed on the board: type it (e.g. 2.3, 2.6 or 3.2), or auto "
+                "to detect it, or just Enter to keep %s.\n", boardRevisionName(boardRevision()));
+}
+
 void askPanel() {
-  Serial.printf("1/2 Panel: type 399 (3.99\" ER-TFT3.99-1) or 340 (3.4\" GL34004C40), "
+  if (!g_panelKnown) {
+    // No panel stored: there is nothing to keep, and a guess could drive the wrong panel.
+    Serial.println("2/3 Panel: type 399 (3.99\" ER-TFT3.99-1) or 340 (3.4\" GL34004C40). "
+                   "Check the label on the panel's ribbon if unsure.");
+    return;
+  }
+  Serial.printf("2/3 Panel: type 399 (3.99\" ER-TFT3.99-1) or 340 (3.4\" GL34004C40), "
                 "or just Enter to keep %u.\n", g_eamPanel);
 }
 
 void askRotation() {
-  Serial.printf("2/2 Rotation: type 0 or 180 (if the picture is upside down, the other one), "
+  Serial.printf("3/3 Rotation: type 0 or 180 (if the picture is upside down, the other one), "
                 "or just Enter to keep %u.\n", g_lcdFlip180 ? 180 : 0);
+}
+
+// The line just typed as a board revision x 10 ("2.6" -> 26, "auto" -> 0); -1 if it is empty,
+// -2 if it isn't one this firmware knows.
+int32_t lineRevision() {
+  if (lineTooLong) return -2;
+  if (lineLen == 0) return -1;
+  if (strcasecmp(line, "auto") == 0) return 0;
+  const char *p = line;
+  if (*p == 'v' || *p == 'V') p++;
+  if (!isdigit(static_cast<unsigned char>(p[0])) || p[1] != '.' ||
+      !isdigit(static_cast<unsigned char>(p[2])) || p[3] != '\0') {
+    return -2;
+  }
+  int32_t rev = (p[0] - '0') * 10 + (p[2] - '0');
+  return rev >= BOARD_REV_MIN && rev <= BOARD_REV_MAX ? rev : -2;
 }
 
 // The line just typed, as a number; -1 if it is empty, -2 if it isn't a number.
@@ -45,21 +76,24 @@ int32_t lineValue() {
   return atoi(line);
 }
 
-// Both questions answered: save what changed and restart, or end if nothing did.
+// All questions answered: save what changed and restart, or end if nothing did.
 void finish() {
   active = false;
-  bool panelChanged = newPanel != g_eamPanel;
+  bool revChanged = newRev != boardRevision();
+  bool panelChanged = newPanel != g_eamPanel || !g_panelKnown;
   bool flipChanged = newFlip180 != g_lcdFlip180;
-  if (!panelChanged && !flipChanged) {
+  if (!revChanged && !panelChanged && !flipChanged) {
     Serial.println("Display setup: nothing changed.");
     return;
   }
-  if ((panelChanged && !saveDisplayPanel(newPanel)) ||
+  if ((revChanged && !saveBoardRevision(newRev)) ||
+      (panelChanged && !saveDisplayPanel(newPanel)) ||
       (flipChanged && !saveDisplayFlip180(newFlip180))) {
-    Serial.println("Display setup: could not save to flash - nothing changed.");
+    Serial.println("Display setup: could not save to flash - not everything was saved.");
     return;
   }
-  Serial.printf("Display setup: %s, rotation %u saved - restarting.\n", panelName(newPanel),
+  Serial.printf("Display setup: board %s, %s, rotation %u saved - restarting.\n",
+                newRev ? boardRevisionName(newRev) : "detected at start-up", panelName(newPanel),
                 newFlip180 ? 180 : 0);
   Serial.flush();
   delay(300);
@@ -76,22 +110,48 @@ void loadDisplayConfig() {
     rotation = prefs.getShort(PREFS_ROTATION, -1);
     prefs.end();
   }
-  bool panelStored = panel == 399 || panel == 340;
+  g_panelKnown = panel == 399 || panel == 340;
   bool rotationStored = rotation == 0 || rotation == 180;
-  g_eamPanel = panelStored ? panel : EAM_PANEL_DEFAULT;
+  g_eamPanel = g_panelKnown ? panel : EAM_PANEL_DEFAULT;
   g_lcdFlip180 = rotationStored ? rotation == 180 : LCD_FLIP_180_DEFAULT;
-  // Nothing stored yet: the default becomes the setting.
-  bool saved = true;
-  if (!panelStored) saved = saveDisplayPanel(g_eamPanel) && saved;
-  if (!rotationStored) saved = saveDisplayFlip180(g_lcdFlip180) && saved;
-  if (panelStored && rotationStored) {
-    Serial.printf("Display: %s, rotation %u (set in flash)\n", panelName(g_eamPanel),
-                  g_lcdFlip180 ? 180 : 0);
-  } else {
-    Serial.printf("Display: %s, rotation %u - %s %s (hold BOOT or the touch pad 20 s to change)\n",
-                  panelName(g_eamPanel), g_lcdFlip180 ? 180 : 0,
-                  !panelStored && !rotationStored ? "none in flash," : "default",
-                  saved ? "saved" : "used (could not save)");
+  if (!g_panelKnown) {
+    // Never guessed: the two panels need different start-up commands and timing, and the
+    // wrong ones can leave a panel flickering. main.cpp keeps the display off and asks.
+    Serial.println("Display: no panel set in flash - the display stays off until it is set.");
+    return;
+  }
+  // Rotation only changes which way up the picture is, so its default is safe to save.
+  bool saved = rotationStored || saveDisplayFlip180(g_lcdFlip180);
+  Serial.printf("Display: %s, rotation %u%s (type setup + Enter here, or hold BOOT or the touch pad 20 s, to change)\n",
+                panelName(g_eamPanel), g_lcdFlip180 ? 180 : 0,
+                rotationStored ? "" : saved ? " (default, saved)" : " (default, could not save)");
+}
+
+bool displayPanelKnown() { return g_panelKnown; }
+
+void waitForDisplaySetup(void (*idle)()) {
+  // Called with the display off and nothing else started. Keeps asking until the answers
+  // are saved (finish() restarts the board); a timeout or "nothing changed" just asks again.
+  for (;;) {
+    Serial.println();
+    Serial.println("This board has no display panel set. Answer the questions below to set it "
+                   "(make monitor, 115200 baud).");
+    startDisplaySetup();
+    uint32_t askedMs = millis();
+    while (displaySetupActive()) {
+      if (Serial.available()) askedMs = millis();
+      serviceDisplaySetup();
+      // The console may be opened after this was printed: repeat the question every 10 s
+      // until something is typed.
+      if (active && lineLen == 0 && millis() - askedMs >= 10000) {
+        askedMs = millis();
+        if (question == 0) askRevision();
+        else if (question == 1) askPanel();
+        else askRotation();
+      }
+      if (idle) idle();
+      delay(10);
+    }
   }
 }
 
@@ -115,6 +175,7 @@ void startDisplaySetup() {
   active = true;
   activeSinceMs = millis();
   question = 0;
+  newRev = boardRevision();
   newPanel = g_eamPanel;
   newFlip180 = g_lcdFlip180;
   lineLen = 0;
@@ -122,17 +183,38 @@ void startDisplaySetup() {
   while (Serial.available()) Serial.read();  // nothing typed before counts
   Serial.println();
   Serial.println("=== Display setup ===");
-  Serial.printf("Now: %s, rotation %u. (Ends by itself in %lu s, saving nothing.)\n",
-                panelName(g_eamPanel), g_lcdFlip180 ? 180 : 0,
-                static_cast<unsigned long>(DISPLAY_SETUP_TIMEOUT_MS / 1000));
-  askPanel();
+  Serial.printf("Now: board %s (%s layout), %s, rotation %u. (Ends by itself in %lu s, "
+                "saving nothing.)\n", boardRevisionName(boardRevision()),
+                BOARD_TOUCH_PAD ? "touch-pad" : "early",
+                g_panelKnown ? panelName(g_eamPanel) : "panel not set",
+                g_lcdFlip180 ? 180 : 0, static_cast<unsigned long>(DISPLAY_SETUP_TIMEOUT_MS / 1000));
+  askRevision();
 }
 
 bool displaySetupActive() { return active; }
 
 void serviceDisplaySetup() {
   if (!active) {
-    while (Serial.available()) Serial.read();  // input only counts during display setup
+    // Outside setup the only thing typed that counts is "setup" + Enter, which starts it -
+    // for a board whose buttons don't work (wrong board layout, BOOT not fitted).
+    static char cmd[8];
+    static uint8_t cmdLen = 0;
+    while (Serial.available()) {
+      char c = static_cast<char>(Serial.read());
+      if (c == '\r' || c == '\n') {
+        cmd[cmdLen < sizeof(cmd) ? cmdLen : sizeof(cmd) - 1] = '\0';
+        bool start = cmdLen == 5 && strcasecmp(cmd, "setup") == 0;
+        cmdLen = 0;
+        if (start) {
+          startDisplaySetup();
+          return;
+        }
+      } else if (cmdLen < sizeof(cmd)) {
+        cmd[cmdLen++] = c;
+      } else {
+        cmdLen = sizeof(cmd);  // too long: not a command
+      }
+    }
     return;
   }
   if (millis() - activeSinceMs >= DISPLAY_SETUP_TIMEOUT_MS) {
@@ -157,17 +239,28 @@ void serviceDisplaySetup() {
       continue;
     }
     line[lineLen] = '\0';
-    int32_t value = lineValue();
+    int32_t value = question == 0 ? lineRevision() : lineValue();
     lineLen = 0;
     lineTooLong = false;
     if (question == 0) {
-      if (value == 399 || value == 340) {
-        newPanel = static_cast<uint16_t>(value);
+      if (value >= 0) {
+        newRev = static_cast<uint8_t>(value);
       } else if (value != -1) {
-        askPanel();
+        Serial.printf("Not a revision this firmware knows (V%u.%u to V%u.%u).\n",
+                      BOARD_REV_MIN / 10, BOARD_REV_MIN % 10, BOARD_REV_MAX / 10, BOARD_REV_MAX % 10);
+        askRevision();
         continue;
       }
       question = 1;
+      askPanel();
+    } else if (question == 1) {
+      if (value == 399 || value == 340) {
+        newPanel = static_cast<uint16_t>(value);
+      } else if (value != -1 || !g_panelKnown) {
+        askPanel();
+        continue;
+      }
+      question = 2;
       askRotation();
     } else {
       if (value == 0 || value == 180) {

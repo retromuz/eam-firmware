@@ -64,6 +64,9 @@ DmeBlocks blocks;
 DmeBlocks klineBlocks;
 SemaphoreHandle_t blocksLock = nullptr;
 float signals[SIG_COUNT];
+// Which DME answers (dme_signals.h): set from its identification by the K-Line task, back
+// to Unknown when it goes silent (a bench swap from one DME to another is found again).
+volatile DmeKind dmeKind = DmeKind::Unknown;
 // loop() -> K-Line task: what to read. K-Line task -> loop(): a finished sample.
 volatile uint8_t klinePage = 0;
 volatile bool klineComprehensive = false;  // SD logging: read everything
@@ -212,6 +215,7 @@ uint8_t ds2TimingSlot(DmeSource source) {
     case DmeSource::Block23: return 2;
     case DmeSource::Block16: return 3;
     case DmeSource::RamIgn: return 4;
+    case DmeSource::None: return 0;
   }
   return 0;
 }
@@ -295,6 +299,8 @@ bool fetchSourceRaw(DmeSource source, Ds2Status &status) {
       return dme.readBlock(0x16, klineBlocks.block16, sizeof(klineBlocks.block16), len, status);
     case DmeSource::RamIgn:
       return dme.readIgnitionRam(klineBlocks.ramIgn, sizeof(klineBlocks.ramIgn), len, status);
+    case DmeSource::None:
+      return true;
   }
   return false;
 }
@@ -308,7 +314,8 @@ bool fetchSourceRaw(DmeSource source, Ds2Status &status) {
 //   VIDEO, PHOTOS  13 only (speed, for the stopped-car rule)  } every DS2_SLOW_PAGE_
 //   TORQUE, USB-C, NAV  03 only (keeps DME red/green honest)  } INTERVAL_MS, not flat out
 // With SD logging on (`comprehensive`), every block is read every sample so the log has
-// the full picture. Runs in the K-Line task; `counter` counts its samples.
+// the full picture. The MS43 (SIGNALS_MS43) has everything it shows in block 03, so it
+// only reads that, on every page. Runs in the K-Line task; `counter` counts its samples.
 bool dmeFastPage(uint8_t page) { return page == PAGE_ENGINE || page == PAGE_DRIVELINE; }
 
 bool pollPage(uint8_t page, bool comprehensive, uint32_t counter) {
@@ -316,15 +323,28 @@ bool pollPage(uint8_t page, bool comprehensive, uint32_t counter) {
   Ds2Status status;
   uint32_t sampleStartMs = millis();
 
+  // Not identified yet (just started answering, or never has): ask which DME it is first.
+  if (dmeKind == DmeKind::Unknown) {
+    char ident[32];
+    if (!dme.readIdent(ident, sizeof(ident))) {
+      lastFailedSource = "identification";
+      noteDs2Sample(sampleStartMs, false);
+      return false;
+    }
+    dmeKind = dmeKindFromIdent(ident);
+    Serial.printf("DME ident: %s - %s\n", ident, dmeKindName(dmeKind));
+  }
+  bool ms43 = dmeKind == DmeKind::Ms43;
+
   bool media = page == PAGE_VIDEO || page == PAGE_PHOTOS;
   static uint8_t lastBlock13Page = 0xFF;
-  bool need03 = comprehensive || dmeFastPage(page) || !media;
-  bool need23 = comprehensive || dmeFastPage(page);
-  bool needRamIgn = comprehensive || page == PAGE_ENGINE;
-  bool need13 = comprehensive || media ||
-                (page == PAGE_DRIVELINE &&
-                 (page != lastBlock13Page || counter % DS2_BLOCK13_EVERY == 0));
-  bool need16 = (comprehensive || page == PAGE_ENGINE) && (counter % KNOCK_ADAPT_EVERY == 0);
+  bool need03 = comprehensive || dmeFastPage(page) || !media || ms43;
+  bool need23 = !ms43 && (comprehensive || dmeFastPage(page));
+  bool needRamIgn = !ms43 && (comprehensive || page == PAGE_ENGINE);
+  bool need13 = !ms43 && (comprehensive || media ||
+                          (page == PAGE_DRIVELINE &&
+                           (page != lastBlock13Page || counter % DS2_BLOCK13_EVERY == 0)));
+  bool need16 = !ms43 && (comprehensive || page == PAGE_ENGINE) && (counter % KNOCK_ADAPT_EVERY == 0);
 
   const DmeSource order[] = {DmeSource::Block03, DmeSource::Block23, DmeSource::RamIgn,
                              DmeSource::Block13, DmeSource::Block16};
@@ -360,7 +380,8 @@ bool pollPage(uint8_t page, bool comprehensive, uint32_t counter) {
 
 void decodeAllSignals() {
   if (blocksLock != nullptr) xSemaphoreTake(blocksLock, portMAX_DELAY);
-  for (uint8_t i = 0; i < SIG_COUNT; i++) signals[i] = decodeSignal(SIGNALS[i], blocks);
+  const SignalDef *table = signalTable(dmeKind);
+  for (uint8_t i = 0; i < SIG_COUNT; i++) signals[i] = decodeSignal(table[i], blocks);
   if (blocksLock != nullptr) xSemaphoreGive(blocksLock);
 }
 
@@ -472,6 +493,7 @@ void klineTask(void *) {
     // DS2_FAILS_BEFORE_SILENT misses in a row (or at once when it wasn't answering).
     if (!sampleOk && (!ok || failsInRow >= DS2_FAILS_BEFORE_SILENT)) {
       ok = false;
+      dmeKind = DmeKind::Unknown;  // identified again when it answers
       nextTryMs = millis() + DS2_RETRY_WHEN_SILENT_MS;
     }
     klineOk = ok;
@@ -559,7 +581,7 @@ void writeSdRow() {
   sdLogger.field(bus.wideband);
 
   for (uint8_t i = 0; i < SIG_COUNT; i++) {
-    if (bus.dme) {
+    if (bus.dme && isfinite(signals[i])) {  // NAN: not from this DME (the MS43)
       sdLogger.field(signals[i], 2);
     } else {
       sdLogger.emptyField();
@@ -652,6 +674,9 @@ void updateGraphs(uint8_t page) {
                        signals[SIG_INTAKE_VANOS_TARGET_BANK_1],
                        signals[SIG_EXHAUST_VANOS_ACTUAL_BANK_1],
                        signals[SIG_EXHAUST_VANOS_TARGET_BANK_1]};
+    // MS43: intake about +60..+155, exhaust about -12..-108 deg crank. The exhaust goes
+    // on the graph without its sign so both fit one scale (vanosGraph, loop()).
+    if (bus.dme && bus.dmeMs43) vanos[2] = -vanos[2];
     vanosGraph.addSample(vanos);
   } else if (page == PAGE_TORQUE && bus.canBus && torqueData().valid) {
     bool rpmFromIbus;
@@ -1543,13 +1568,13 @@ void showDisplaySetupScreen() {
   gfx->print("DISPLAY SETUP");
   gfx->setTextSize(2);
   gfx->setCursor(40, 160);
-  gfx->printf("Now: %s, rotation %u",
+  gfx->printf("Now: board %s, %s, rotation %u", boardRevisionName(boardRevision()),
               EAM_PANEL == 340 ? "3.4\" GL34004C40 (340)" : "3.99\" ER-TFT3.99-1 (399)",
               LCD_FLIP_180 ? 180 : 0);
   gfx->setCursor(40, 200);
-  gfx->print("On the computer's serial console (make monitor), answer:");
+  gfx->print("On the computer's serial console (make monitor), answer: board");
   gfx->setCursor(40, 228);
-  gfx->print("panel 399 (3.99\") or 340 (3.4\"), then rotation 0 or 180.");
+  gfx->print("revision (e.g. 2.6), panel 399 or 340, then rotation 0 or 180.");
   gfx->setCursor(40, 256);
   gfx->print("Enter alone keeps a setting as it is.");
   gfx->setCursor(40, 296);
@@ -1768,6 +1793,7 @@ void runDisplayTestPattern() {
 // The serial console is USB CDC, so a monitor that reconnects after the restart misses
 // these lines; they are kept in resetReport and printed again by repeatResetReport().
 char resetReport[224] = "";
+bool lastCrashWasBle = false;  // the last reset was a crash in the Bluetooth task
 
 void logLastReset() {
   const char *reason;
@@ -1793,6 +1819,7 @@ void logLastReset() {
       snprintf(resetReport + n, sizeof(resetReport) - n,
                "Boot: previous crash in task '%s' at PC 0x%08lx.\n", summary->exc_task,
                static_cast<unsigned long>(summary->exc_pc));
+      lastCrashWasBle = esp_reset_reason() == ESP_RST_PANIC && strcmp(summary->exc_task, "nav_ble") == 0;
     }
     free(summary);
     esp_core_dump_image_erase();
@@ -1839,6 +1866,11 @@ void setup() {
   detectBoard();
   // Which display panel is fitted (kept in flash; display_config.h), before it starts.
   loadDisplayConfig();
+  if (!displayPanelKnown()) {
+    // The backlight is still held off and the display isn't started: no picture until the
+    // fitted panel is confirmed over serial (display_config.h). The board restarts once set.
+    waitForDisplaySetup([] { uploadResetService(nullptr); });
+  }
 
   // USB-C port first: this is what guarantees VBUS is off until a device is attached.
   pdSource.begin();
@@ -1910,8 +1942,29 @@ void setup() {
     bus.wifiAddress = wifiPortal.address();
   }
   // Bluetooth for the NAV page, after Wi-Fi so the two don't bring up the C6 link at the
-  // same moment. Starts in the background; never fatal.
-  navBle.begin();
+  // same moment. Starts in the background. If the ESP32-C6 link fails, the ESP-Hosted
+  // library aborts rather than returning an error (no ESP-Hosted firmware on the C6, or a
+  // module whose C6 isn't wired as expected) - so after a crash in the Bluetooth task it is
+  // left off until the next power-on, instead of the board restarting over and over.
+  {
+    Preferences prefs;
+    bool bleCrashed = false;
+    if (prefs.begin("health", false)) {
+      if (lastCrashWasBle) prefs.putBool("bleCrash", true);
+      bleCrashed = prefs.getBool("bleCrash", false);
+      if (bleCrashed && esp_reset_reason() == ESP_RST_POWERON) {
+        prefs.putBool("bleCrash", false);  // power-on: try again
+        bleCrashed = false;
+      }
+      prefs.end();
+    }
+    if (bleCrashed) {
+      Serial.println("Nav: Bluetooth crashed at the last start-up (ESP32-C6 not answering? "
+                     "make c6-flash) - left off until the next power-on.");
+    } else {
+      navBle.begin();
+    }
+  }
 
   char ident[32];
   if (DEMO_MODE) {
@@ -1922,7 +1975,8 @@ void setup() {
   } else if (bus.dmeOff) {
     // DME link switched off in settings: leave the K-Line alone.
   } else if (dme.readIdent(ident, sizeof(ident))) {
-    Serial.printf("DME ident: %s\n", ident);
+    dmeKind = dmeKindFromIdent(ident);
+    Serial.printf("DME ident: %s - %s\n", ident, dmeKindName(dmeKind));
     bus.dme = true;
   } else {
     Serial.println("DME not responding yet (ignition on?) - will keep retrying.");
@@ -1953,7 +2007,10 @@ void loop() {
   {
     bool wasActive = displaySetupActive();
     serviceDisplaySetup();
-    if (wasActive && !displaySetupActive()) {
+    if (!wasActive && displaySetupActive()) {  // started by typing "setup"
+      if (settingsOpen) closeSettings();
+      showDisplaySetupScreen();
+    } else if (wasActive && !displaySetupActive()) {
       screenHeldUntil = 0;
       renderCurrentPage();
     }
@@ -2122,6 +2179,12 @@ void loop() {
     if (seq != seenSeq) {
       seenSeq = seq;
       bus.dme = klineOk && !bus.dmeOff;
+      bool ms43 = dmeKind == DmeKind::Ms43;
+      if (ms43 != bus.dmeMs43) {
+        // The two DMEs' VANOS readings need different scales (updateGraphs()).
+        bus.dmeMs43 = ms43;
+        vanosGraph.begin(4, ms43 ? 0.0f : -10.0f, ms43 ? 160.0f : 70.0f);
+      }
       decodeAllSignals();
       sampleNow = true;
       nextSampleDue = now + SAMPLE_IDLE_INTERVAL_MS;

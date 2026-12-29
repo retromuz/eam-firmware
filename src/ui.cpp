@@ -250,7 +250,9 @@ void drawArcGauge(Arduino_GFX *gfx, int16_t cx, int16_t cy, int16_t radius, floa
                   float minVal, float maxVal, float redlineValue, const char *label,
                   const char *unit, uint16_t color) {
   float span = (maxVal > minVal) ? (maxVal - minVal) : 1.0f;
-  float v = clampf(value, minVal, maxVal);
+  // No reading (NAN: not available from this DME): empty arc, no needle, "--".
+  bool hasValue = isfinite(value);
+  float v = hasValue ? clampf(value, minVal, maxVal) : minVal;
   float valueAngle = GAUGE_START_DEG + (v - minVal) / span * (GAUGE_END_DEG - GAUGE_START_DEG);
   bool hasRedline = !isnan(redlineValue);
   float redlineAngle = GAUGE_END_DEG;
@@ -278,7 +280,7 @@ void drawArcGauge(Arduino_GFX *gfx, int16_t cx, int16_t cy, int16_t radius, floa
   polarPoint(cx, cy, radius * 0.78f, valueAngle, nx, ny);
   polarPoint(cx, cy, 5, valueAngle + 90.0f, bx0, by0);
   polarPoint(cx, cy, 5, valueAngle - 90.0f, bx1, by1);
-  gfx->fillTriangle(nx, ny, bx0, by0, bx1, by1, COLOR_NEEDLE);
+  if (hasValue) gfx->fillTriangle(nx, ny, bx0, by0, bx1, by1, COLOR_NEEDLE);
   gfx->fillCircle(cx, cy, 8, COLOR_NEEDLE);
 
   // Label and value sit in the open bottom of the sweep.
@@ -288,7 +290,11 @@ void drawArcGauge(Arduino_GFX *gfx, int16_t cx, int16_t cy, int16_t radius, floa
   gfx->print(label);
 
   char buf[24];
-  snprintf(buf, sizeof(buf), "%.0f%s", static_cast<double>(value), unit);
+  if (hasValue) {
+    snprintf(buf, sizeof(buf), "%.0f%s", static_cast<double>(value), unit);
+  } else {
+    snprintf(buf, sizeof(buf), "--");
+  }
   gfx->setTextSize(3);
   gfx->setCursor(cx - textWidth(buf, 3) / 2, cy + radius * 55 / 100);
   gfx->print(buf);
@@ -304,14 +310,20 @@ void drawBarGauge(Arduino_GFX *gfx, int16_t x, int16_t y, int16_t w, int16_t bar
 
   // Narrow scales (lambda 0.8-1.2) need two decimals: with one, 0.96-1.04 all read 1.0.
   char buf[24];
-  snprintf(buf, sizeof(buf), maxVal - minVal <= 2.0f ? "%.2f%s" : "%.1f%s",
-           static_cast<double>(value), unit);
+  bool hasValue = isfinite(value);  // NAN: not available from this DME
+  if (hasValue) {
+    snprintf(buf, sizeof(buf), maxVal - minVal <= 2.0f ? "%.2f%s" : "%.1f%s",
+             static_cast<double>(value), unit);
+  } else {
+    snprintf(buf, sizeof(buf), "--");
+  }
   gfx->setCursor(x + w - textWidth(buf, 2), y);
   gfx->print(buf);
 
   int16_t barY = y + FONT_H * 2 + 3;
   gfx->drawRect(x, barY, w, barH, COLOR_LINE);
   float span = (maxVal > minVal) ? (maxVal - minVal) : 1.0f;
+  if (!hasValue) return;
   float v = clampf(value, minVal, maxVal);
   int16_t fillW = static_cast<int16_t>((w - 2) * (v - minVal) / span);
   if (fillW > 0) gfx->fillRect(x + 1, barY + 1, fillW, barH - 2, color);
@@ -390,18 +402,25 @@ void LineGraph::draw(Arduino_GFX *gfx, int16_t x, int16_t y, int16_t w, int16_t 
   float xStep = static_cast<float>(w - 3) / (GRAPH_MAX_SAMPLES - 1);
   for (uint8_t s = 0; s < _seriesCount; s++) {
     int16_t prevX = 0, prevY = 0;
+    bool havePrev = false;
     for (uint8_t i = 0; i < _count; i++) {
       uint8_t idx = (_head + i) % GRAPH_MAX_SAMPLES;
+      // A missing reading (NAN: not from this DME) leaves a gap in the line.
+      if (!isfinite(_samples[s][idx])) {
+        havePrev = false;
+        continue;
+      }
       float v = clampf(_samples[s][idx], _minVal, _maxVal);
       int16_t px = x + 1 + static_cast<int16_t>((GRAPH_MAX_SAMPLES - _count + i) * xStep);
       int16_t py = y + h - 3 - static_cast<int16_t>((v - _minVal) / span * (h - 5));
-      if (i > 0) {
+      if (havePrev) {
         // Two passes one pixel apart: a single-pixel line is too faint on this panel.
         gfx->drawLine(prevX, prevY, px, py, colors[s]);
         gfx->drawLine(prevX, prevY + 1, px, py + 1, colors[s]);
       }
       prevX = px;
       prevY = py;
+      havePrev = true;
     }
   }
 }

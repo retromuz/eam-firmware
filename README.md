@@ -597,19 +597,32 @@ internal flash and picked at start-up (`loadDisplayConfig()`, `src/display_confi
 
 | Panel | Value |
 |---|---|
-| 3.4" 412x960 Good Light GL34004C40 | `340` (saved at first boot when none is stored) |
+| 3.4" 412x960 Good Light GL34004C40 | `340` |
 | 3.99" 400x960 BuyDisplay ER-TFT3.99-1 | `399` |
 
-To set it: connect the programming USB-C port, open `make monitor`, **hold BOOT (or the touch pad, on boards with one) for 20 s**
-(the screen shows DISPLAY SETUP) and answer two questions, each with Enter: the panel,
+To set it: connect the programming USB-C port, open `make monitor`, **type `setup` and Enter, or hold BOOT (or the touch pad, on boards with one) for 20 s**
+(the screen shows DISPLAY SETUP) and answer three questions, each with Enter: the board
+revision as printed on the board (e.g. `2.6` or `3.2`, or `auto` to detect it), the panel,
 `399` or `340`, then the rotation, `0` or `180` (180 is the usual way up; the other one
-if the picture is upside down). Enter alone keeps that setting as it is. The board saves
+if the picture is upside down). Enter alone keeps that setting as it is. The revision
+sets the pin layout (`board_detect.h`): V2.2-V2.4 the pins from before V2.5 (SD card in
+SPI mode on GPIO27/28/30/24, K-Line TX/RX 40/39, PD SCL 41 / INT 42, display G4/G5 44/43),
+V2.5-V2.7 the early layout (display VSYNC on GPIO2, PD interrupt on GPIO9), V2.9 and V3.x
+the touch-pad layout; V2.8 came in both, so there, and with no revision set, the layout
+is detected from GPIO29 at start-up. A V2.2-V2.4 board can't be detected: it runs with
+the V2.5 pins (no SD card, no K-Line) until its revision is set - don't use it in the car
+before that. On a
+board showing backlight only (wrong layout), the setup still works over serial: hold BOOT. The board saves
 what changed and restarts; with nothing changed it just goes back to the pages. Nothing
 typed within 2 minutes: setup ends and nothing changes. Serial input is ignored at all other times. The boot log names both
 (`Display: 3.4" GL34004C40 (340), rotation 180 (set in flash)`). A board with no panel
-stored (new, or coming from older firmware) saves `340` at boot and uses it, and one with
-no rotation stored saves `180`, the orientation every board had before it was a setting, so a 3.99" unit needs setting
-to `399` once after updating from the old 3.99"-only firmware.
+stored (new, or coming from firmware before the panel was a setting) never guesses one:
+the two panels need different start-up commands and timing, and the wrong ones can leave
+a panel flickering. It keeps the backlight off, starts nothing else, and asks the three
+questions on the serial console (repeated every 10 s, and again after a timeout) until
+a panel is given; then it saves and restarts. Enter alone isn't accepted for the panel
+there. A board with no rotation stored saves `180`, the orientation every board had
+before it was a setting.
 
 There are two builds, by ESP32-P4 chip revision only: `e46-ashtray-p4` (before v3.00) and
 `e46-ashtray-p4-r3` (v3.x); `make upload` picks the one for the connected chip. A board

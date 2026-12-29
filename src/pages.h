@@ -24,6 +24,7 @@
 struct BusStatus {
   bool dme = false;
   bool dmeOff = false;          // K-Line switched off in settings (OBD diagnostics)
+  bool dmeMs43 = false;         // the DME is an MS43 (M54 engine), not the M3's MSS54
   // Fresh PT-CAN readings from the DME's broadcasts, NAN when not available.
   float canCoolantC = NAN;
   float canOilC = NAN;

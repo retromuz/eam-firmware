@@ -330,7 +330,7 @@ help:
 	@echo "  build    - compile the firmware (plain make shows this list)"
 	@echo "  upload   - build and flash over USB-C (alias: flash). One firmware for both"
 	@echo "             displays: hold BOOT 20 s, then type 399 or 340 in 'make monitor'"
-	@echo "             (saved in flash; a board with none saves 340, the 3.4\", at boot)"
+	@echo "             (saved in flash; a board with none keeps the display off and asks over serial)"
 	@echo "             VIDEO_ALLOW_WITHOUT_SPEED=0 plays video/photos only with a confirmed"
 	@echo "             stop (default 1: also when no bus reports a speed)"
 	@echo "  monitor  - open a serial monitor"

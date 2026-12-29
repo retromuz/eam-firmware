@@ -1,8 +1,12 @@
 #include "sd_card.h"
 
+#include "board_config.h"
 #include "diskio.h"
 #include "diskio_sdmmc.h"
+#include "driver/gpio.h"
 #include "driver/sdmmc_host.h"
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "sdmmc_lock.h"
@@ -10,12 +14,62 @@
 
 namespace {
 constexpr const char *MOUNT_POINT = "/sdcard";
+constexpr spi_host_device_t SD_SPI_HOST = SPI2_HOST;  // V2.2-V2.4 boards (SPI mode)
+bool spiBusUp = false;
+
+// V2.2-V2.4 boards: the card in SPI mode (SD_SPI_* pins) on SPI2.
+esp_err_t mountSpi(uint32_t khz, const esp_vfs_fat_sdmmc_mount_config_t &mount, sdmmc_card_t **card) {
+  if (!spiBusUp) {
+    // GPIO24 (CS) is a USB-Serial-JTAG pad: gpio_reset_pin() hands it to the GPIO matrix.
+    gpio_reset_pin(static_cast<gpio_num_t>(SD_SPI_CS_PIN));
+    spi_bus_config_t bus = {};
+    bus.mosi_io_num = SD_SPI_MOSI_PIN;
+    bus.miso_io_num = SD_SPI_MISO_PIN;
+    bus.sclk_io_num = SD_SPI_SCK_PIN;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = 4096;
+    esp_err_t err = spi_bus_initialize(SD_SPI_HOST, &bus, SDSPI_DEFAULT_DMA);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
+    spiBusUp = true;
+  }
+  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+  host.slot = SD_SPI_HOST;
+  host.max_freq_khz = static_cast<int>(khz);
+  sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
+  dev.gpio_cs = static_cast<gpio_num_t>(SD_SPI_CS_PIN);
+  dev.host_id = SD_SPI_HOST;
+  esp_err_t err = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &dev, &mount, card);
+  if (err != ESP_OK) {
+    spi_bus_free(SD_SPI_HOST);
+    spiBusUp = false;
+  }
+  return err;
 }
+}  // namespace
+
+const char *SdmmcCard::busName() const { return BOARD_LEGACY ? "SPI mode" : "4-bit SDMMC"; }
 
 SdmmcCard::SdmmcCard() : fs::FS(fs::FSImplPtr(new VFSImpl())) {}
 
 bool SdmmcCard::begin(uint32_t khz, uint8_t maxOpenFiles) {
   if (_card != nullptr) end();
+
+  if (BOARD_LEGACY) {
+    esp_vfs_fat_sdmmc_mount_config_t mount = {};
+    mount.format_if_mount_failed = false;  // the user's card: never format it
+    mount.max_files = maxOpenFiles;
+    sdmmc_card_t *card = nullptr;
+    esp_err_t err = mountSpi(khz, mount, &card);
+    if (err != ESP_OK) {
+      log_e("SD card mount (SPI mode) failed: %s", esp_err_to_name(err));
+      return false;
+    }
+    _card = card;
+    _drive = ff_diskio_get_pdrv_card(card);
+    _impl->mountpoint(MOUNT_POINT);
+    return true;
+  }
 
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_0;
@@ -60,6 +114,10 @@ void SdmmcCard::end() {
   sdmmcBusLock();
   esp_vfs_fat_sdcard_unmount(MOUNT_POINT, _card);
   sdmmcBusUnlock();
+  if (spiBusUp) {
+    spi_bus_free(SD_SPI_HOST);
+    spiBusUp = false;
+  }
   _card = nullptr;
   _drive = 0xFF;
 }
