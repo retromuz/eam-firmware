@@ -12,7 +12,8 @@ settings (display, pairing) stay as they are.
 
 Download mode: if the firmware on the board is running, it is asked to restart into it
 (1200 baud, as for `make upload`). If not, hold the BOOT button on the board while
-powering it on (plugging in the USB cable), then run this.
+powering it on (plugging in the USB cable) and keep holding it until writing starts, then
+run this.
 """
 import subprocess
 import sys
@@ -31,29 +32,76 @@ OTADATA_SIZE = 0x2000
 PUBKEY = HERE.parent / "keys" / "firmware-signing-public.pem"
 
 
-def find_rom(esptool, port):
-    """(revision, port) of the chip in download mode, restarting the firmware into it if
-    needed; None if nothing answers."""
+def wait_new_port(gone, timeout=12.0):
+    """After a restart: waits for `gone` to disappear (up to 3 s), then for a port to show,
+    and returns it (None if none comes). The ROM and the firmware use different port names."""
+    deadline = time.time() + 3
+    while time.time() < deadline and gone in D.usb_ports():
+        time.sleep(0.1)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        ports = D.usb_ports()
+        if ports:
+            time.sleep(0.5)  # let it settle before esptool opens it
+            return ports[0]
+        time.sleep(0.1)
+    return None
+
+
+def enter_rom(port):
+    """Asks the running firmware on `port` to restart into download mode; the ROM's port, or
+    None."""
+    if not D.touch_1200(port):
+        return None
+    D.log(f"Asked the firmware on {port} to restart into download mode...")
+    return wait_new_port(port)
+
+
+def find_rom(esptool, port, env):
+    """(env, ROM port) ready for writing, or None.
+
+    The ROM restarts the chip whenever its port is closed, so reading the chip revision
+    (a separate esptool run) takes the board out of download mode again. So: the build is
+    taken from the running firmware's USB name when it gives one (2.0.21 and later), with
+    no revision check; otherwise the revision is read and the board is put back into
+    download mode before writing."""
     ports = [port] if port else D.usb_ports()
+    # 1. Running firmware that names its build: one restart into download mode, then write.
+    for p in ports:
+        named = env or D.running_env(p)
+        if named:
+            rom = enter_rom(p)
+            if rom:
+                return named, rom
+    # 2. Read the revision: from a board already in download mode, or after asking it.
+    found = None
     for p in ports:
         rev = D.probe(esptool, p)
         if rev:
-            return rev, p
-    for p in ports:
-        if not D.touch_1200(p):
-            continue
-        D.log(f"Asked the firmware on {p} to restart into download mode...")
-        before = set(D.usb_ports())
-        deadline = time.time() + 12
-        time.sleep(1.0)
-        while time.time() < deadline:
-            now = D.usb_ports()
-            for q in [q for q in now if q not in before] + [q for q in now if q in before]:
-                rev = D.probe(esptool, q)
-                if rev:
-                    return rev, q
-            time.sleep(0.5)
-    return None
+            found = (rev, p)
+            break
+    if not found:
+        for p in ports:
+            rom = enter_rom(p)
+            rev = D.probe(esptool, rom) if rom else None
+            if rev:
+                found = (rev, rom)
+                break
+    if not found:
+        return None
+    (major, minor), probed = found
+    named = env or (D.ENV_V3 if major >= 3 else D.ENV_PRE_V3)
+    D.log(f"ESP32-P4 revision v{major}.{minor} on {probed} -> {named}")
+    # Closing the probe's port restarted the chip. BOOT still held: it comes back in
+    # download mode on the same port. Otherwise the firmware starts and is asked again.
+    back = wait_new_port(probed, timeout=15)
+    if back is None:
+        D.log("The board did not come back on USB after the revision check.")
+        return None
+    if back == probed:
+        return named, back
+    rom = enter_rom(back)
+    return (named, rom) if rom else None
 
 
 def main():
@@ -64,14 +112,20 @@ def main():
     env = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else None
     if not Path(file).is_file():
         sys.exit(f"No file {file} - download the latest from https://cnest.io/firmware/")
-    found = find_rom(esptool, port)
+    # Checked before the board is touched: a bad file stops here.
+    class C:  # make_release.verify's arguments
+        pass
+    c = C()
+    c.pubkey, c.file = str(PUBKEY), file
+    R.verify(c)  # exits if the signature or a hash is bad
+    found = find_rom(esptool, port, env)
     if not found:
         D.log("No board answered in download mode. Unplug the USB cable, hold the BOOT button")
-        D.log("on the board while plugging it back in, let go, and run make restore again.")
+        D.log("on the board while plugging it back in, keep holding it until writing starts,")
+        D.log("and run make restore again.")
         sys.exit(1)
-    (major, minor), port = found
-    env = env or (D.ENV_V3 if major >= 3 else D.ENV_PRE_V3)
-    D.log(f"ESP32-P4 revision v{major}.{minor} on {port} -> {env}")
+    env, port = found
+    D.log(f"Writing the {env} image on {port}")
     with tempfile.TemporaryDirectory() as tmp:
         image = Path(tmp) / "app.bin"
         blank = Path(tmp) / "otadata.bin"
