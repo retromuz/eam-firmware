@@ -14,14 +14,33 @@
 
 namespace {
 constexpr const char *MOUNT_POINT = "/sdcard";
-constexpr spi_host_device_t SD_SPI_HOST = SPI2_HOST;  // V2.2-V2.4 boards (SPI mode)
+spi_host_device_t spiHost = SPI2_HOST;  // V2.2-V2.4 boards (SPI mode); SPI3 if SPI2 is taken
 bool spiBusUp = false;
 
-// V2.2-V2.4 boards: the card in SPI mode (SD_SPI_* pins) on SPI2.
+// Prints a failed step once, not again on every probe until something else happens.
+void reportSpi(const char *step, esp_err_t err) {
+  static const char *lastStep = nullptr;
+  static esp_err_t lastErr = ESP_OK;
+  if (err == ESP_OK) {
+    lastStep = nullptr;
+    lastErr = ESP_OK;
+    return;
+  }
+  if (step == lastStep && err == lastErr) return;
+  lastStep = step;
+  lastErr = err;
+  Serial.printf("SD: SPI mode - %s failed: %s\n", step, esp_err_to_name(err));
+}
+
+// V2.2-V2.4 boards: the card in SPI mode (SD_SPI_* pins) on SPI2, or SPI3 if SPI2 is in use.
 esp_err_t mountSpi(uint32_t khz, const esp_vfs_fat_sdmmc_mount_config_t &mount, sdmmc_card_t **card) {
   if (!spiBusUp) {
-    // GPIO24 (CS) is a USB-Serial-JTAG pad: gpio_reset_pin() hands it to the GPIO matrix.
-    gpio_reset_pin(static_cast<gpio_num_t>(SD_SPI_CS_PIN));
+    // GPIO24 (CS) is a USB-Serial-JTAG pad and GPIO27 (SCK) a USB OTG1.1 pad. The SPI
+    // driver only routes signals through the GPIO matrix; it doesn't take a pad from a USB
+    // PHY. gpio_reset_pin() (gpio_config()) does, so every SD pin goes through it first.
+    for (int pin : {SD_SPI_SCK_PIN, SD_SPI_MOSI_PIN, SD_SPI_MISO_PIN, SD_SPI_CS_PIN}) {
+      gpio_reset_pin(static_cast<gpio_num_t>(pin));
+    }
     spi_bus_config_t bus = {};
     bus.mosi_io_num = SD_SPI_MOSI_PIN;
     bus.miso_io_num = SD_SPI_MISO_PIN;
@@ -29,20 +48,34 @@ esp_err_t mountSpi(uint32_t khz, const esp_vfs_fat_sdmmc_mount_config_t &mount, 
     bus.quadwp_io_num = -1;
     bus.quadhd_io_num = -1;
     bus.max_transfer_sz = 4096;
-    esp_err_t err = spi_bus_initialize(SD_SPI_HOST, &bus, SDSPI_DEFAULT_DMA);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
+    // ESP_ERR_INVALID_STATE here means the host is already taken by another driver -
+    // adding the card to it would then fail, so the other host is tried instead.
+    esp_err_t err = ESP_FAIL;
+    for (spi_host_device_t h : {SPI2_HOST, SPI3_HOST}) {
+      err = spi_bus_initialize(h, &bus, SDSPI_DEFAULT_DMA);
+      if (err == ESP_OK) {
+        spiHost = h;
+        break;
+      }
+    }
+    if (err != ESP_OK) {
+      reportSpi("starting the SPI bus (SPI2 and SPI3)", err);
+      return err;
+    }
     spiBusUp = true;
   }
   sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = SD_SPI_HOST;
-  host.max_freq_khz = static_cast<int>(khz);
+  host.slot = spiHost;
+  host.max_freq_khz = static_cast<int>(khz < SD_SPI_MAX_KHZ ? khz : SD_SPI_MAX_KHZ);
   sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
   dev.gpio_cs = static_cast<gpio_num_t>(SD_SPI_CS_PIN);
-  dev.host_id = SD_SPI_HOST;
+  dev.host_id = spiHost;
   esp_err_t err = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &dev, &mount, card);
+  reportSpi(spiHost == SPI2_HOST ? "mounting the card (SPI2)" : "mounting the card (SPI3)", err);
   if (err != ESP_OK) {
-    spi_bus_free(SD_SPI_HOST);
-    spiBusUp = false;
+    esp_err_t freeErr = spi_bus_free(spiHost);
+    // Still in use (the mount left its device attached): keep the bus as it is.
+    if (freeErr == ESP_OK) spiBusUp = false;
   }
   return err;
 }
@@ -61,10 +94,7 @@ bool SdmmcCard::begin(uint32_t khz, uint8_t maxOpenFiles) {
     mount.max_files = maxOpenFiles;
     sdmmc_card_t *card = nullptr;
     esp_err_t err = mountSpi(khz, mount, &card);
-    if (err != ESP_OK) {
-      log_e("SD card mount (SPI mode) failed: %s", esp_err_to_name(err));
-      return false;
-    }
+    if (err != ESP_OK) return false;
     _card = card;
     _drive = ff_diskio_get_pdrv_card(card);
     _impl->mountpoint(MOUNT_POINT);
@@ -114,10 +144,7 @@ void SdmmcCard::end() {
   sdmmcBusLock();
   esp_vfs_fat_sdcard_unmount(MOUNT_POINT, _card);
   sdmmcBusUnlock();
-  if (spiBusUp) {
-    spi_bus_free(SD_SPI_HOST);
-    spiBusUp = false;
-  }
+  if (spiBusUp && spi_bus_free(spiHost) == ESP_OK) spiBusUp = false;
   _card = nullptr;
   _drive = 0xFF;
 }

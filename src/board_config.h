@@ -623,6 +623,10 @@ constexpr int SD_SPI_SCK_PIN = 27;
 constexpr int SD_SPI_MOSI_PIN = 28;  // card CMD
 constexpr int SD_SPI_MISO_PIN = 30;  // card DAT0
 constexpr int SD_SPI_CS_PIN = 24;    // card DAT3 (a USB-Serial-JTAG pad: released first)
+// Fastest SPI-mode clock. Above 20 MHz ESP-IDF's SPI-mode driver switches the card to
+// high-speed mode, which failed with these boards' cards (the V2.4 firmware's notes), so
+// the 40 MHz step of the speed ladder is skipped in SPI mode.
+constexpr uint32_t SD_SPI_MAX_KHZ = 20000;
 // With no card mounted, switching to the VIDEO or PHOTOS page, starting SD logging or a
 // computer connecting over USB also tries straight away (SdLogger::tryMount()) rather
 // than waiting for the probe - at most this often, as each try blocks for a moment.

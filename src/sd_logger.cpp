@@ -31,6 +31,7 @@ bool SdLogger::mount(bool quiet) {
   _busKhz = 0;
   for (uint32_t khz : speeds) {
     if (khz > _busCapKhz) continue;  // lowered by slowDown() after errors with this card
+    if (BOARD_LEGACY && khz > SD_SPI_MAX_KHZ) continue;  // SPI mode: 20 MHz at most
     if (!mountCard(khz)) {
       if (!quiet) Serial.printf("SD: card did not mount at %lu MHz%s\n", static_cast<unsigned long>(khz / 1000),
                     khz == SD_BUS_SLOW_KHZ ? "." : ", trying slower.");
@@ -50,10 +51,10 @@ bool SdLogger::mount(bool quiet) {
   }
   Serial.printf("SD: card present, %s, %llu MB, %s at %.1f MHz.\n", SDCARD.typeName(),
                 SDCARD.cardSize() / (1024 * 1024), SDCARD.busName(), SDCARD.busKhz() / 1000.0f);
-  if (_busKhz < SD_BUS_KHZ) {
+  if (_busKhz < (BOARD_LEGACY ? SD_SPI_MAX_KHZ : SD_BUS_KHZ)) {
     Serial.printf("SD: slowed down - running at %lu MHz instead of %lu MHz%s.\n",
                   static_cast<unsigned long>(_busKhz / 1000),
-                  static_cast<unsigned long>(SD_BUS_KHZ / 1000),
+                  static_cast<unsigned long>((BOARD_LEGACY ? SD_SPI_MAX_KHZ : SD_BUS_KHZ) / 1000),
                   _busCapKhz < SD_BUS_KHZ ? " (after errors with this card)" : "");
   }
   _cardPresent = true;
