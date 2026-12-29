@@ -6,6 +6,7 @@
 
 #include "board_config.h"
 #include "gauge_icons.h"
+#include "units.h"
 
 namespace {
 // Frame geometry (see pages.h).
@@ -349,33 +350,30 @@ void renderPage0(Arduino_GFX *gfx, const float signals[SIG_COUNT], const BusStat
 
   bool ambientFresh = ike.tempValid && (millis() - ike.tempUpdateMs < IBUS_TEMP_STALE_AFTER_MS);
   char bufClt[8], bufOil[8], bufIat[8], bufAmb[8];
+  // One reading in deg C, shown in the chosen unit (units.h); "--" when it isn't there.
+  auto temp = [](char *out, size_t n, float c) {
+    if (isfinite(c)) {
+      snprintf(out, n, "%3.0f%s", static_cast<double>(displayTemp(c)), tempUnitLetter());
+    } else {
+      snprintf(out, n, " --%s", tempUnitLetter());
+    }
+  };
   // Coolant, oil and intake air come from the DME (K-Line). Without it, these signals
   // hold an unconverted zero (raw 0 reads as -48 C), so show the DME's PT-CAN broadcasts
   // instead (coolant, oil), then the cluster's I-Bus coolant, else "--".
   if (bus.dme) {
-    snprintf(bufClt, sizeof(bufClt), "%3.0fC", static_cast<double>(signals[SIG_ENGINE_TEMP]));
-    snprintf(bufOil, sizeof(bufOil), "%3.0fC", static_cast<double>(signals[SIG_OIL_TEMP]));
-    snprintf(bufIat, sizeof(bufIat), "%3.0fC", static_cast<double>(signals[SIG_INTAKE_AIR_TEMP]));
+    temp(bufClt, sizeof(bufClt), signals[SIG_ENGINE_TEMP]);
+    temp(bufOil, sizeof(bufOil), signals[SIG_OIL_TEMP]);
+    temp(bufIat, sizeof(bufIat), signals[SIG_INTAKE_AIR_TEMP]);
   } else {
-    if (isfinite(bus.canCoolantC)) {
-      snprintf(bufClt, sizeof(bufClt), "%3.0fC", static_cast<double>(bus.canCoolantC));
-    } else if (ambientFresh) {
-      snprintf(bufClt, sizeof(bufClt), "%3dC", static_cast<int>(ike.coolantTempC));
-    } else {
-      snprintf(bufClt, sizeof(bufClt), " --C");
-    }
-    if (isfinite(bus.canOilC)) {
-      snprintf(bufOil, sizeof(bufOil), "%3.0fC", static_cast<double>(bus.canOilC));
-    } else {
-      snprintf(bufOil, sizeof(bufOil), " --C");
-    }
-    snprintf(bufIat, sizeof(bufIat), " --C");
+    temp(bufClt, sizeof(bufClt),
+         isfinite(bus.canCoolantC) ? bus.canCoolantC
+         : ambientFresh            ? static_cast<float>(ike.coolantTempC)
+                                   : NAN);
+    temp(bufOil, sizeof(bufOil), bus.canOilC);
+    temp(bufIat, sizeof(bufIat), NAN);
   }
-  if (ambientFresh) {
-    snprintf(bufAmb, sizeof(bufAmb), "%3dC", static_cast<int>(ike.ambientTempC));
-  } else {
-    snprintf(bufAmb, sizeof(bufAmb), " --C");
-  }
+  temp(bufAmb, sizeof(bufAmb), ambientFresh ? static_cast<float>(ike.ambientTempC) : NAN);
   constexpr int16_t TEMP_COL0 = 24, TEMP_COL1 = 258;
   constexpr int16_t TEMP_ROW0 = 252, TEMP_ROW1 = 308;
   drawTempReading(gfx, TEMP_COL0, TEMP_ROW0, ICON_COOLANT_BITMAP, ICON_COOLANT_WIDTH,
@@ -408,16 +406,23 @@ void renderPage1(Arduino_GFX *gfx, const float signals[SIG_COUNT], const BusStat
   beginPage(gfx, bus, "DRIVELINE");
 
   char buf[40];
-  snprintf(buf, sizeof(buf), "%3.0f", static_cast<double>(signals[SIG_VEHICLE_SPEED]));
+  float speed = signals[SIG_VEHICLE_SPEED];
+  if (isfinite(speed)) {
+    snprintf(buf, sizeof(buf), "%3.0f", static_cast<double>(displaySpeed(speed)));
+  } else {
+    snprintf(buf, sizeof(buf), " --");
+  }
   int16_t x = printAt(gfx, 16, CONTENT_Y + 6, 6, COLOR_AMBER, buf);
-  printAt(gfx, x + 10, CONTENT_Y + 30, 3, COLOR_AMBER, "km/h");
+  printAt(gfx, x + 10, CONTENT_Y + 30, 3, COLOR_AMBER, speedUnitName());
 
   // Free cross-check from the I-Bus (instrument cluster broadcast) - independent of the
   // DME K-Line, so it still shows even if DS2 is down.
   bool speedRpmFresh =
       ike.speedRpmValid && (millis() - ike.speedRpmUpdateMs < IBUS_STALE_AFTER_MS);
   if (speedRpmFresh) {
-    snprintf(buf, sizeof(buf), "I-Bus: %u km/h  %u rpm", ike.speedKmh, ike.rpm);
+    snprintf(buf, sizeof(buf), "I-Bus: %.0f %s  %u rpm",
+             static_cast<double>(displaySpeed(static_cast<float>(ike.speedKmh))), speedUnitName(),
+             ike.rpm);
   } else {
     snprintf(buf, sizeof(buf), "I-Bus: --");
   }
@@ -539,13 +544,16 @@ void renderPage3(Arduino_GFX *gfx, const BusStatus &bus, const PdStatus &pd) {
     if (!pd.tempValid) {
       snprintf(buf, sizeof(buf), "U18 temp: no reading");
     } else if (pd.state == PdState::OverTemp) {
-      snprintf(buf, sizeof(buf), "U18 %.0f C - cooling to %.0f C", static_cast<double>(pd.tempC),
-               static_cast<double>(PD_THERMAL_RESUME_C));
+      snprintf(buf, sizeof(buf), "U18 %.0f %s - cooling to %.0f %s",
+               static_cast<double>(displayTemp(pd.tempC)), tempUnitLetter(),
+               static_cast<double>(displayTemp(PD_THERMAL_RESUME_C)), tempUnitLetter());
     } else if (limited) {
-      snprintf(buf, sizeof(buf), "U18 %.0f C - limited to %.0f W", static_cast<double>(pd.tempC),
+      snprintf(buf, sizeof(buf), "U18 %.0f %s - limited to %.0f W",
+               static_cast<double>(displayTemp(pd.tempC)), tempUnitLetter(),
                static_cast<double>(pd.budgetMw) / 1000.0);
     } else {
-      snprintf(buf, sizeof(buf), "U18 %.0f C", static_cast<double>(pd.tempC));
+      snprintf(buf, sizeof(buf), "U18 %.0f %s", static_cast<double>(displayTemp(pd.tempC)),
+               tempUnitLetter());
     }
     uint16_t color = (pd.state == PdState::OverTemp || !pd.tempValid) ? RGB565_RED
                      : limited                                       ? COLOR_AMBER

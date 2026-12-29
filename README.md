@@ -97,12 +97,17 @@ to 3.3 V as the first step of `setup()`.
   so a diagnostic tester on the OBD port can talk to the DME; the status row shows
   DME OFF; remembered in flash until switched back ON), **Phone >** and **Wi-Fi >** (sub-menus, below), **Retro look** (ON = the original pixel
   font in BMW amber, OFF = smooth anti-aliased text in the same places and a modern cool
-  white; remembered in the internal flash across power-offs; OFF until first changed), **About >** and **Exit**.
+  white; remembered in the internal flash across power-offs; OFF until first changed), **Units >**, **About >** and **Exit**.
   - **Phone >** (the row shows CONNECTED, PAIRING or how many phones are paired): **Pair
     phone** (opens pairing for 2 minutes and shows the NAV page with the passkey; see
     "Navigation page"), **Forget phones**, **< Back**.
   - **Wi-Fi >**: **Wi-Fi** on/off, **New Wi-Fi password** (see "Downloading logs over
     Wi-Fi"), **< Back**.
+  - **Units >** (the row shows the units in use, e.g. C, KM/H): **Temperature** C or F,
+    **Speed** KM/H or MPH, each switched with a long press and kept in flash (C and KM/H
+    until first changed), **< Back**. Only what the pages show changes (`src/units.h`):
+    the SD card log and the phone link stay in deg C and km/h, and the NAV page's distances
+    come from the phone in its own units.
   - **About >**: **Product** (E46 Ashtray Monitor), **Firmware** (version and the git
     commit's short hash, with `-dirty` if the firmware's files had uncommitted changes when
     it was built; see "Firmware updates from the SD card"), **Display** (the panel set

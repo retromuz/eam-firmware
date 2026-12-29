@@ -19,6 +19,7 @@
 
 #include "board_config.h"
 #include "board_detect.h"
+#include "units.h"
 #include "button.h"
 #include "can_client.h"
 #include "demo_data.h"
@@ -134,6 +135,7 @@ enum SettingsOption : uint8_t {
   SETTINGS_PHONE_MENU,     // opens the Phone (Bluetooth) sub-menu
   SETTINGS_WIFI_MENU,      // opens the Wi-Fi sub-menu
   SETTINGS_RETRO_LOOK,
+  SETTINGS_UNITS_MENU,     // opens the Units sub-menu
   SETTINGS_ABOUT_MENU,     // opens the About sub-menu
   SETTINGS_EXIT,
   // About sub-menu (information only)
@@ -152,13 +154,16 @@ enum SettingsOption : uint8_t {
   // Phone sub-menu
   SETTINGS_PAIR_PHONE,     // let a new phone pair (nav_ble.h); shows the NAV page
   SETTINGS_FORGET_PHONES,  // delete every pairing
+  // Units sub-menu (units.h)
+  SETTINGS_UNITS_TEMP,     // deg C / deg F
+  SETTINGS_UNITS_SPEED,    // km/h / mph
   SETTINGS_BACK,           // sub-menus: back to the main menu
   SETTINGS_MAX_OPTIONS
 };
 bool settingsOpen = false;
 uint8_t settingsSelected = 0;  // index into settingsOptions()
 // Which menu the overlay shows: the main one, or a sub-menu (Wi-Fi, Phone).
-enum SettingsMenu : uint8_t { MENU_MAIN, MENU_WIFI, MENU_PHONE, MENU_ABOUT, MENU_UPDATE };
+enum SettingsMenu : uint8_t { MENU_MAIN, MENU_WIFI, MENU_PHONE, MENU_UNITS, MENU_ABOUT, MENU_UPDATE };
 // Set when a card is mounted (boot, inserted, back from the USB drive): loop() then looks
 // for a firmware update on it.
 bool updateCheckDue = false;
@@ -854,6 +859,11 @@ uint8_t settingsOptions(SettingsOption out[SETTINGS_MAX_OPTIONS]) {
       out[n++] = SETTINGS_FORGET_PHONES;
       out[n++] = SETTINGS_BACK;
       return n;
+    case MENU_UNITS:
+      out[n++] = SETTINGS_UNITS_TEMP;
+      out[n++] = SETTINGS_UNITS_SPEED;
+      out[n++] = SETTINGS_BACK;
+      return n;
     case MENU_ABOUT:
       out[n++] = SETTINGS_ABOUT_PRODUCT;
       out[n++] = SETTINGS_ABOUT_VERSION;
@@ -879,6 +889,7 @@ uint8_t settingsOptions(SettingsOption out[SETTINGS_MAX_OPTIONS]) {
   if (NAV_BLE_ENABLED) out[n++] = SETTINGS_PHONE_MENU;
   if (WIFI_PORTAL_ENABLED) out[n++] = SETTINGS_WIFI_MENU;
   out[n++] = SETTINGS_RETRO_LOOK;
+  out[n++] = SETTINGS_UNITS_MENU;
   out[n++] = SETTINGS_ABOUT_MENU;
   out[n++] = SETTINGS_EXIT;
   return n;
@@ -949,6 +960,19 @@ void drawSettingsOverlayOn(Arduino_GFX *g) {
         break;
       case SETTINGS_RETRO_LOOK:
         rows[i] = {"Retro look", gfx->smoothText() ? "OFF" : "ON"};
+        break;
+      case SETTINGS_UNITS_MENU: {
+        static char units[20];
+        snprintf(units, sizeof(units), "%s, %s >", g_unitsFahrenheit ? "F" : "C",
+                 g_unitsMiles ? "MPH" : "KM/H");
+        rows[i] = {"Units", units};
+        break;
+      }
+      case SETTINGS_UNITS_TEMP:
+        rows[i] = {"Temperature", g_unitsFahrenheit ? "F" : "C"};
+        break;
+      case SETTINGS_UNITS_SPEED:
+        rows[i] = {"Speed", g_unitsMiles ? "MPH" : "KM/H"};
         break;
       case SETTINGS_WIFI_MENU:
         rows[i] = {"Wi-Fi", wifiPortal.running() ? "ON >" : "OFF >"};
@@ -1039,6 +1063,7 @@ void drawSettingsOverlayOn(Arduino_GFX *g) {
   float progress = static_cast<float>(held) / static_cast<float>(BUTTON_LONG_PRESS_MS);
   const char *title = settingsMenu == MENU_WIFI    ? "SETTINGS > WI-FI"
                       : settingsMenu == MENU_PHONE ? "SETTINGS > PHONE"
+                      : settingsMenu == MENU_UNITS ? "SETTINGS > UNITS"
                       : settingsMenu == MENU_ABOUT ? "SETTINGS > ABOUT"
                       : settingsMenu == MENU_UPDATE ? "FIRMWARE UPDATE"
                                                    : "SETTINGS";
@@ -1210,6 +1235,8 @@ constexpr const char *PREFS_RETRO_LOOK = "retroLook";
 constexpr const char *PREFS_OLD_RETRO_TEXT = "retroText";  // before Retro look: carried over
 constexpr const char *PREFS_MEDIA_OVERLAYS = "mediaOverlays";
 constexpr const char *PREFS_DME_LINK_OFF = "dmeLinkOff";  // DME link (K-Line) switched off
+constexpr const char *PREFS_UNITS_F = "unitsF";      // temperatures in deg F (units.h)
+constexpr const char *PREFS_UNITS_MPH = "unitsMph";  // speeds in mph
 
 // Retro look: the built-in pixel font and BMW amber together; off = smooth text and the
 // modern colour.
@@ -1236,13 +1263,16 @@ void loadDisplaySettings() {
     retro = prefs.getBool(PREFS_RETRO_LOOK, prefs.getBool(PREFS_OLD_RETRO_TEXT, RETRO_LOOK_DEFAULT));
     mediaOverlays = prefs.getBool(PREFS_MEDIA_OVERLAYS, MEDIA_OVERLAYS_DEFAULT);
     bus.dmeOff = prefs.getBool(PREFS_DME_LINK_OFF, false);
+    g_unitsFahrenheit = prefs.getBool(PREFS_UNITS_F, false);
+    g_unitsMiles = prefs.getBool(PREFS_UNITS_MPH, false);
     prefs.end();
   }
   if (bus.dmeOff) Serial.println("Settings: DME link (K-Line) off - not polling the DME");
   videoPlayer.setInfoShown(mediaOverlays);
   applyRetroLook(retro);
-  Serial.printf("Settings: retro look %s, media overlays %s\n", retro ? "on" : "off",
-                mediaOverlays ? "on" : "off");
+  Serial.printf("Settings: retro look %s, media overlays %s, units %s and %s\n",
+                retro ? "on" : "off", mediaOverlays ? "on" : "off",
+                g_unitsFahrenheit ? "deg F" : "deg C", g_unitsMiles ? "mph" : "km/h");
 }
 
 void toggleRetroLook() {
@@ -1470,6 +1500,21 @@ void handleSettingsButton(ButtonEvent event) {
       case SETTINGS_PHONE_MENU:
         showSettingsMenu(MENU_PHONE, SETTINGS_PAIR_PHONE);
         break;
+      case SETTINGS_UNITS_MENU:
+        showSettingsMenu(MENU_UNITS, SETTINGS_UNITS_TEMP);
+        break;
+      case SETTINGS_UNITS_TEMP:
+        g_unitsFahrenheit = !g_unitsFahrenheit;
+        saveSetting(PREFS_UNITS_F, g_unitsFahrenheit);
+        Serial.printf("Settings: temperatures in %s\n", g_unitsFahrenheit ? "deg F" : "deg C");
+        renderCurrentPage();
+        break;
+      case SETTINGS_UNITS_SPEED:
+        g_unitsMiles = !g_unitsMiles;
+        saveSetting(PREFS_UNITS_MPH, g_unitsMiles);
+        Serial.printf("Settings: speeds in %s\n", g_unitsMiles ? "mph" : "km/h");
+        renderCurrentPage();
+        break;
       case SETTINGS_ABOUT_MENU:
         showSettingsMenu(MENU_ABOUT, SETTINGS_ABOUT_PRODUCT);
         break;
@@ -1497,6 +1542,7 @@ void handleSettingsButton(ButtonEvent event) {
         break;
       case SETTINGS_BACK:
         showSettingsMenu(MENU_MAIN, settingsMenu == MENU_WIFI    ? SETTINGS_WIFI_MENU
+                                    : settingsMenu == MENU_UNITS ? SETTINGS_UNITS_MENU
                                     : settingsMenu == MENU_ABOUT ? SETTINGS_ABOUT_MENU
                                                                  : SETTINGS_PHONE_MENU);
         break;
