@@ -105,8 +105,8 @@ to 3.3 V as the first step of `setup()`.
     Wi-Fi"), **< Back**.
   - **About >**: **Product** (E46 Ashtray Monitor), **Firmware** (version and the git
     commit's short hash, with `-dirty` if the firmware's files had uncommitted changes when
-    it was built; see "Firmware updates from the SD card"), **Display** (the panel the
-    build is for), **Website** (cnest.io), **Check SD card for update**, **< Back**. The boot log's first line
+    it was built; see "Firmware updates from the SD card"), **Display** (the panel set
+    in flash), **Board** (the revision set in display setup, e.g. V2.3), **Website** (cnest.io), **Check SD card for update**, **< Back**. The boot log's first line
     shows the same version.
 
   The first option is highlighted when it
@@ -600,29 +600,31 @@ internal flash and picked at start-up (`loadDisplayConfig()`, `src/display_confi
 | 3.4" 412x960 Good Light GL34004C40 | `340` |
 | 3.99" 400x960 BuyDisplay ER-TFT3.99-1 | `399` |
 
-To set it: connect the programming USB-C port, open `make monitor`, **type `setup` and Enter, or hold BOOT (or the touch pad, on boards with one) for 20 s**
-(the screen shows DISPLAY SETUP) and answer three questions, each with Enter: the board
-revision as printed on the board (e.g. `2.6` or `3.2`, or `auto` to detect it), the panel,
-`399` or `340`, then the rotation, `0` or `180` (180 is the usual way up; the other one
-if the picture is upside down). Enter alone keeps that setting as it is. The revision
-sets the pin layout (`board_detect.h`): V2.2-V2.4 the pins from before V2.5 (SD card in
-SPI mode on GPIO27/28/30/24, K-Line TX/RX 40/39, PD SCL 41 / INT 42, display G4/G5 44/43),
-V2.5-V2.7 the early layout (display VSYNC on GPIO2, PD interrupt on GPIO9), V2.9 and V3.x
-the touch-pad layout; V2.8 came in both, so there, and with no revision set, the layout
-is detected from GPIO29 at start-up. A V2.2-V2.4 board can't be detected: it runs with
-the V2.5 pins (no SD card, no K-Line) until its revision is set - don't use it in the car
-before that. On a
-board showing backlight only (wrong layout), the setup still works over serial: hold BOOT. The board saves
-what changed and restarts; with nothing changed it just goes back to the pages. Nothing
-typed within 2 minutes: setup ends and nothing changes. Serial input is ignored at all other times. The boot log names both
-(`Display: 3.4" GL34004C40 (340), rotation 180 (set in flash)`). A board with no panel
-stored (new, or coming from firmware before the panel was a setting) never guesses one:
-the two panels need different start-up commands and timing, and the wrong ones can leave
-a panel flickering. It keeps the backlight off, starts nothing else, and asks the three
-questions on the serial console (repeated every 10 s, and again after a timeout) until
-a panel is given; then it saves and restarts. Enter alone isn't accepted for the panel
-there. A board with no rotation stored saves `180`, the orientation every board had
-before it was a setting.
+**Nothing is guessed.** Until the board revision, the panel and the rotation have all
+been set explicitly in display setup on that board, the firmware keeps the backlight off,
+never starts the display and starts nothing else: the two panels need different start-up
+commands and timing (the wrong ones can leave a panel flickering), and the revision sets
+the pins. A new board, and one updated from firmware before 2.0.26 (which saved a panel,
+340, and a rotation by itself), asks the three questions on the serial console at every
+start-up - repeated every 10 s, and again after the 2-minute timeout - and there Enter
+alone isn't accepted. Once all three are answered it saves them and restarts.
+
+To change them later: connect the programming USB-C port, open `make monitor`, **type
+`setup` and Enter, or hold BOOT (or the touch pad, on boards with one) for 20 s** (the
+screen shows DISPLAY SETUP) and answer the same three questions, each with Enter: the
+board revision as printed on the board (e.g. `2.3`, `2.6` or `3.2`), the panel, `399` or
+`340`, then the rotation, `0` or `180` (180 is the usual way up; the other one if the
+picture is upside down). Here Enter alone keeps that setting as it is. The board saves what
+changed and restarts; with nothing changed it goes back to the pages. Nothing typed within
+2 minutes: setup ends and nothing changes. Outside setup, serial input other than `setup`
+is ignored.
+
+The revision sets the pin layout (`board_detect.h`): V2.2-V2.4 the pins from before V2.5
+(SD card in SPI mode on GPIO27/28/30/24, K-Line TX/RX 40/39, PD SCL 41 / INT 42, display
+G4/G5 44/43), V2.5-V2.7 the early layout (display VSYNC on GPIO2, PD interrupt on GPIO9),
+V2.9 and V3.x the touch-pad layout; V2.8 came in both, so there the layout is detected from
+GPIO29 at start-up. The boot log names all three
+(`Display: 3.4" GL34004C40 (340), rotation 180, board V2.6`), and so does Settings > About.
 
 There are two builds, by ESP32-P4 chip revision only: `e46-ashtray-p4` (before v3.00) and
 `e46-ashtray-p4-r3` (v3.x); `make upload` picks the one for the connected chip. A board

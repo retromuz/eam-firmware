@@ -119,10 +119,10 @@ extern int g_lcdDataPins[16];
 // questions on the USB serial console (make monitor): the panel, 399 or 340, then the
 // rotation, 0 or 180 (Enter alone keeps either as it is); the board saves them and
 // restarts. With
-// no panel in flash (a new board, or one coming from older firmware), nothing is guessed:
-// the display stays off and the board asks over serial until one is set
-// (waitForDisplaySetup, display_config.h). EAM_PANEL_DEFAULT is only the placeholder
-// value until then; the display is never started with it. The two builds
+// the board revision, panel and rotation not all set in display setup on this board (a new
+// board, or one coming from older firmware), nothing is guessed: the display stays off and
+// the board asks over serial until they are (waitForDisplaySetup, display_config.h).
+// EAM_PANEL_DEFAULT is only a placeholder until then; the display is never started with it. The two builds
 // (e46-ashtray-p4 / -r3) differ only by ESP32-P4 chip revision.
 constexpr uint16_t EAM_PANEL_DEFAULT = 340;
 extern uint16_t g_eamPanel;  // 399 or 340, set by loadDisplayConfig() before the display starts

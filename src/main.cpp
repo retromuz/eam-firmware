@@ -140,6 +140,7 @@ enum SettingsOption : uint8_t {
   SETTINGS_ABOUT_PRODUCT,
   SETTINGS_ABOUT_VERSION,
   SETTINGS_ABOUT_DISPLAY,
+  SETTINGS_ABOUT_BOARD,  // board revision (display setup), or the layout detected
   SETTINGS_ABOUT_WEBSITE,
   SETTINGS_ABOUT_CHECK_UPDATE,  // look in the SD card's /firmware folder now
   // Firmware update prompt (firmware_update.h)
@@ -857,6 +858,7 @@ uint8_t settingsOptions(SettingsOption out[SETTINGS_MAX_OPTIONS]) {
       out[n++] = SETTINGS_ABOUT_PRODUCT;
       out[n++] = SETTINGS_ABOUT_VERSION;
       out[n++] = SETTINGS_ABOUT_DISPLAY;
+      out[n++] = SETTINGS_ABOUT_BOARD;
       out[n++] = SETTINGS_ABOUT_WEBSITE;
       out[n++] = SETTINGS_ABOUT_CHECK_UPDATE;
       out[n++] = SETTINGS_BACK;
@@ -995,6 +997,17 @@ void drawSettingsOverlayOn(Arduino_GFX *g) {
       case SETTINGS_ABOUT_DISPLAY:
         rows[i] = {"Display", EAM_PANEL == 340 ? "3.4\" 412x960" : "3.99\" 400x960"};
         break;
+      case SETTINGS_ABOUT_BOARD: {
+        // The revision set in display setup; with none set, the layout detected at start-up.
+        static char board[24];
+        if (boardRevision() != 0) {
+          snprintf(board, sizeof(board), "%s", boardRevisionName(boardRevision()));
+        } else {
+          snprintf(board, sizeof(board), "auto (%s)", BOARD_TOUCH_PAD ? "touch pad" : "early");
+        }
+        rows[i] = {"Board", board};
+        break;
+      }
       case SETTINGS_BACK:
         rows[i] = {"< Back", ""};
         break;
@@ -1463,6 +1476,7 @@ void handleSettingsButton(ButtonEvent event) {
       case SETTINGS_ABOUT_PRODUCT:
       case SETTINGS_ABOUT_VERSION:
       case SETTINGS_ABOUT_DISPLAY:
+      case SETTINGS_ABOUT_BOARD:
       case SETTINGS_ABOUT_WEBSITE:
         break;  // information only: a long press does nothing
       case SETTINGS_ABOUT_CHECK_UPDATE:
@@ -1866,9 +1880,10 @@ void setup() {
   detectBoard();
   // Which display panel is fitted (kept in flash; display_config.h), before it starts.
   loadDisplayConfig();
-  if (!displayPanelKnown()) {
+  if (!displaySetupConfirmed()) {
     // The backlight is still held off and the display isn't started: no picture until the
-    // fitted panel is confirmed over serial (display_config.h). The board restarts once set.
+    // board revision, panel and rotation are set over serial (display_config.h). The board
+    // restarts once they are.
     waitForDisplaySetup([] { uploadResetService(nullptr); });
   }
 
